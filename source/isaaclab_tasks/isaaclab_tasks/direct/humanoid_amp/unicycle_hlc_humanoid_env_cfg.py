@@ -10,13 +10,14 @@ from isaaclab_assets import HUMANOID_28_CFG
 from .humanoid_amp_env_cfg import HumanoidAmpEnvCfg
 import os
 from isaaclab.utils import configclass
+from isaaclab.assets import AssetBaseCfg
 
 MOTIONS_DIR = os.path.join(os.path.dirname(__file__), "motions")
 
 @configclass
 class UnicycleHLCHumanoid28EnvCfg(HumanoidAmpEnvCfg):
     episode_length_s = 20.0
-    decimation = 4
+    decimation = 2
     action_space = 2
     observation_space = 10
     motion_file = os.path.join(
@@ -101,7 +102,52 @@ class UnicycleHLCHumanoid28EnvCfg(HumanoidAmpEnvCfg):
         "ray_heightmap": [1, 64, 64],
     }
 
-
+    # cloth: AssetBaseCfg = AssetBaseCfg(
+    #     prim_path="/World/envs/env_.*/Cloth",
+    #     spawn=sim_utils.UsdFileCfg(
+    #         usd_path="/home/matsuno/IsaacLab/scripts/cloth_test/hanging_cloth.usda",
+    #     ),
+    # )
+    # 振り子板
+    pendulum_panel: RigidObjectCfg = RigidObjectCfg(
+        prim_path="/World/envs/env_.*/PendulumPanel",
+        spawn=sim_utils.CuboidCfg(
+            size=(0.02, 0.5, 1.0),
+            rigid_props=sim_utils.RigidBodyPropertiesCfg(
+                kinematic_enabled=False,
+                solver_position_iteration_count=4,
+                linear_damping=0.05,
+                angular_damping=0.05,
+            ),
+            mass_props=sim_utils.MassPropertiesCfg(
+                mass=0.001,
+            ),
+            collision_props=sim_utils.CollisionPropertiesCfg(),
+            semantic_tags=[("class", "pushable")],
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(
+            pos=(3.0, -1.4, 1.5),
+            rot=(1.0, 0.0, 0.0, 0.0),
+        ),
+    )
+    pendulum_pole: RigidObjectCfg = RigidObjectCfg(
+        prim_path="/World/envs/env_.*/PendulumPole",
+        spawn=sim_utils.CylinderCfg(
+            radius=0.025,
+            height=0.6,
+            axis="Y",
+            rigid_props=sim_utils.RigidBodyPropertiesCfg(
+                kinematic_enabled=True,
+            ),
+            collision_props=sim_utils.CollisionPropertiesCfg(),
+            mass_props=sim_utils.MassPropertiesCfg(mass=1.0),
+            semantic_tags=[("class", "pushable")],
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(
+            pos=(3.0, 0.0, 2.0),
+            rot=(1.0, 0.0, 0.0, 0.0),
+        ),
+    )
     obstacle1 = RigidObjectCfg(
         prim_path="/World/envs/env_.*/Obstacle1",
         spawn=sim_utils.CuboidCfg(
@@ -115,7 +161,6 @@ class UnicycleHLCHumanoid28EnvCfg(HumanoidAmpEnvCfg):
             pos=(100, -0.8, 0.25),
         ),
     )
-
     obstacle2 = RigidObjectCfg(
         prim_path="/World/envs/env_.*/Obstacle2",
         spawn=sim_utils.CuboidCfg(
@@ -129,7 +174,6 @@ class UnicycleHLCHumanoid28EnvCfg(HumanoidAmpEnvCfg):
             pos=(2.5, 0.0, 0.25),
         ),
     )
-
     obstacle3 = RigidObjectCfg(
         prim_path="/World/envs/env_.*/Obstacle3",
         spawn=sim_utils.CuboidCfg(
@@ -189,7 +233,10 @@ class UnicycleHLCHumanoid28EnvCfg(HumanoidAmpEnvCfg):
             visual_material=sim_utils.PreviewSurfaceCfg(
                 diffuse_color=(0.0, 0.0, 1.0),
             ),
-            rigid_props=sim_utils.RigidBodyPropertiesCfg(kinematic_enabled=False, solver_position_iteration_count=4,),
+            rigid_props=sim_utils.RigidBodyPropertiesCfg(
+                kinematic_enabled=False, 
+                solver_position_iteration_count=4,
+            ),
             collision_props=sim_utils.CollisionPropertiesCfg(),
             mass_props=sim_utils.MassPropertiesCfg(mass=0.01),
             semantic_tags=[("class", "pushable")],

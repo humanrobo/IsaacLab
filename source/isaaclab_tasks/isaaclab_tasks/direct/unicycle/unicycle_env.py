@@ -37,7 +37,7 @@ class UnicycleEnv(DirectRLEnv):
         super().__init__(cfg, render_mode, **kwargs)
         self.obstacle_stages = torch.full(
             (self.num_envs,),
-            -1,
+            5,
             dtype=torch.long,
             device=self.device,
         )
@@ -264,8 +264,8 @@ class UnicycleEnv(DirectRLEnv):
 
     def _setup_scene(self):
         self.robot = RigidObject(self.cfg.robot)
-        # self.camera = Camera(self.cfg.camera)
-        self.ray_caster = MultiMeshRayCaster(self.cfg.ray_caster)
+        self.camera = Camera(self.cfg.camera)
+        # self.ray_caster = MultiMeshRayCaster(self.cfg.ray_caster)
         self.obstacle1 = RigidObject(self.cfg.obstacle1)
         self.scene.rigid_objects["obstacle1"] = self.obstacle1
         self.obstacle2 = RigidObject(self.cfg.obstacle2)
@@ -306,8 +306,8 @@ class UnicycleEnv(DirectRLEnv):
         if self.device == "cpu":
             self.scene.filter_collisions(global_prim_paths=["/World/ground"])
         self.scene.rigid_objects["robot"] = self.robot
-        # self.scene.sensors["camera"] = self.camera
-        self.scene.sensors["ray_caster"] = self.ray_caster
+        self.scene.sensors["camera"] = self.camera
+        # self.scene.sensors["ray_caster"] = self.ray_caster
         light_cfg = sim_utils.DomeLightCfg(
             intensity=2000.0,
             color=(0.75, 0.75, 0.75),
@@ -483,37 +483,37 @@ class UnicycleEnv(DirectRLEnv):
         local_lin_vel = quat_apply_inverse(yaw_quat(root_rot_w), root_lin_vel_w)
         local_ang_vel = quat_apply_inverse(yaw_quat(root_rot_w), root_ang_vel_w)
         #ヒートマップ作成
-        # semantic = self.camera.data.output["semantic_segmentation"]
-        # depth = self.camera.data.output["distance_to_image_plane"]
-        # height_map = self.heightmap_generator.generate_from_depth(
-        #     depth,
-        #     self.camera,
-        #     root_pos_w,
-        #     robot_yaw,
-        #     camera_height = root_pos_w[:, 2],
-        #     semantic,
-        #     self.pushable_color,
-        # )
-        # self.current_heightmap = height_map
-        # height_map = height_map.unsqueeze(1)  # (N, 1, 80, 80) そのままconv2dへ
-
-        ray_heightmap = torch.zeros(
-            (self.num_envs, 1, 64, 64),
-            device=self.device
-        )
-        ray_data = self.scene.sensors["ray_caster"].data
-        ray_hits_w = ray_data.ray_hits_w
-        ray_heightmap = self.ray_heightmap_generator.generate(
-            ray_hits_w
-        )
-        ray_heightmap = ray_heightmap.squeeze(1)
-        ray_heightmap = self.heightmap_generator.generate_from_ray(
-            ray_hits_w,
+        semantic = self.camera.data.output["semantic_segmentation"]
+        depth = self.camera.data.output["distance_to_image_plane"]
+        height_map = self.heightmap_generator.generate_from_depth(
+            depth,
+            self.camera,
             root_pos_w,
             robot_yaw,
-            camera_height = root_pos_w[:, 2]
+            root_pos_w[:, 2],
+            semantic,
+            self.pushable_color,
         )
-        self.current_heightmap = ray_heightmap
+        self.current_heightmap = height_map
+        height_map = height_map.unsqueeze(1)  # (N, 1, 80, 80) そのままconv2dへ
+
+        # ray_heightmap = torch.zeros(
+        #     (self.num_envs, 1, 64, 64),
+        #     device=self.device
+        # )
+        # ray_data = self.scene.sensors["ray_caster"].data
+        # ray_hits_w = ray_data.ray_hits_w
+        # ray_heightmap = self.ray_heightmap_generator.generate(
+        #     ray_hits_w
+        # )
+        # ray_heightmap = ray_heightmap.squeeze(1)
+        # ray_heightmap = self.heightmap_generator.generate_from_ray(
+        #     ray_hits_w,
+        #     root_pos_w,
+        #     robot_yaw,
+        #     camera_height = root_pos_w[:, 2]
+        # )
+        # self.current_heightmap = ray_heightmap
         # print("ray_heightmap:", ray_heightmap.shape)
 
         # ポリシー観測値の構築 (キューブの速度、姿勢、ゴールまでの相対位置・方位誤差など)
@@ -528,7 +528,7 @@ class UnicycleEnv(DirectRLEnv):
             dim=-1,
         )
 
-        return {"policy": {"policy_obs": policy_obs, "ray_heightmap": ray_heightmap}} #height_map
+        return {"policy": {"policy_obs": policy_obs, "ray_heightmap": height_map}} #ray_heightmap
 
     def _get_rewards(self) -> torch.Tensor:
         # ==========================================
@@ -551,20 +551,23 @@ class UnicycleEnv(DirectRLEnv):
         # ==========================================
         if self.obstacle_stage is None:
             # Stage 5 / 12 混合処理
+            # 全環境分の出力テンソルを初期化
             stage5 = self.obstacle_stages == 5
             stage5_ids = torch.where(stage5)[0]
             min_obstacle_dist = torch.full((self.num_envs,), 999.0, device=self.device)
             collision = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
-            obstacle_penalty = torch.zeros(self.num_envs, device=self.device)
-            obstacle_approach_penalty = torch.zeros(self.num_envs, device=self.device)
+            # obstacle_penalty = torch.zeros(self.num_envs, device=self.device)
+            # obstacle_approach_penalty = torch.zeros(self.num_envs, device=self.device)
             collision_penalty = torch.zeros(self.num_envs, device=self.device)
             obstacle_pass_reward = torch.zeros(self.num_envs, device=self.device)
-            obstacle_turn_reward = torch.zeros(self.num_envs, device=self.device)
+            # obstacle_turn_reward = torch.zeros(self.num_envs, device=self.device)
             if len(stage5_ids) > 0:
+                # ロボットの2D位置(x, y)、ゴール方向、並進速度、角速度を抽出
                 root_pos_stage5 = root_pos_w[stage5_ids, :2]
                 goal_dir_stage5 = goal_dir_w[stage5_ids]
                 root_lin_vel_stage5 = root_lin_vel[stage5_ids]
                 root_ang_vel_stage5 = root_ang_vel[stage5_ids]
+                # 4つの障害物の2D位置を結合 -> shape: (N_stage5, 4_obs, 2)
                 obstacle_pos = torch.stack([
                     self.obstacle1.data.root_pos_w[stage5_ids, :2],
                     self.obstacle2.data.root_pos_w[stage5_ids, :2],
@@ -573,41 +576,59 @@ class UnicycleEnv(DirectRLEnv):
                 ], dim=1)
                 robot_radius = self.cfg.robot.spawn.radius
                 obstacle_radius = 0.3
+                # ロボット中心〜各障害物中心のユークリッド距離
                 center_dist = torch.norm(root_pos_stage5[:, None, :2] - obstacle_pos, dim=-1)
+                # 互いの半径を引いた「表面間の最短距離」
                 obstacle_surface_dist = torch.clamp(center_dist - robot_radius - obstacle_radius, min=0.0)
+                # 4障害物の中で最も近い表面間距離を記録
                 min_obstacle_dist[stage5_ids] = obstacle_surface_dist.min(dim=1).values
+                # 中心間距離が「ロボット半径 + 障害物半径」以下なら、いずれかの障害物と衝突とみなす
                 collision_stage5 = (center_dist <= (robot_radius + obstacle_radius)).any(dim=1)
                 collision[stage5_ids] = collision_stage5
-                obstacle_penalty[stage5_ids] = torch.clamp(1.0 - min_obstacle_dist[stage5_ids], min=0.0)
+                # obstacle_penalty[stage5_ids] = torch.clamp(1.0 - min_obstacle_dist[stage5_ids], min=0.0)
                 collision_penalty[stage5_ids] = collision_stage5.float()
+                # --- 障害物通過判定と報酬 ---
+                # 障害物からロボットへの相対ベクトル
                 relative_pos = root_pos_stage5[:, None, :] - obstacle_pos
+                # ゴール方向成分の内積（ゴール方向へ障害物をどれだけ追い越したか）
                 forward_dist = torch.sum(relative_pos * goal_dir_stage5[:, None, :], dim=-1)
                 passed = forward_dist > 0.25
                 newly_passed = passed & (~self.obstacle_passed[stage5_ids])
                 self.obstacle_passed[stage5_ids] |= passed
+                # 1ステップあたりの通過報酬は最大1.0に制限
                 obstacle_pass_reward[stage5_ids] = torch.clamp(newly_passed.float().sum(dim=1), max=1.0)
+                # --- 障害物への接近速度・回避旋回報酬 ---
+                    # ロボットから各障害物へのベクトルと距離
                 obstacle_vec = obstacle_pos - root_pos_stage5[:, None, :2]
                 obstacle_dist = torch.norm(obstacle_vec, dim=-1)
+                # 障害物へ向かう単位方向ベクトル
                 obstacle_dir = obstacle_vec / (obstacle_dist.unsqueeze(-1) + 1e-5)
+                # 現在の並進速度を障害物方向へ射影した「接近速度」（正なら近づく、負なら離れる）
                 obstacle_approach_speed = torch.sum(root_lin_vel_stage5[:, None, :2] * obstacle_dir, dim=-1)
+                # 4障害物のうち最も強く近づいている（または最も離れにくい）接近速度の最大値
                 min_obstacle_approach_speed = obstacle_approach_speed.max(dim=1).values
-                obstacle_approach_penalty[stage5_ids] = torch.clamp(min_obstacle_approach_speed, min=0.0)
+                # obstacle_approach_penalty[stage5_ids] = torch.clamp(min_obstacle_approach_speed, min=0.0)
+                # ゴール方向における「ロボットから障害物までの前方距離」
                 forward_dist_obs = torch.sum(obstacle_vec * goal_dir_stage5[:, None, :], dim=-1)
+                # 条件1: ゴール前方の 0.0m〜1.5m の範囲に障害物があるか
                 front_obstacle = ((forward_dist_obs > 0.0) & (forward_dist_obs < 1.5)).any(dim=1)
+                # 条件2: ヨー軸（Z軸）周りの旋回角速度の絶対値が 0.1 rad/s を超えているか
                 turning_obstacle = torch.abs(root_ang_vel_stage5[:, 2]) > 0.1
+                # 条件3: 最大接近速度が負（＝障害物から離れる・近づかない方向へ動いている）か
                 avoiding = min_obstacle_approach_speed < 0.0
-                obstacle_turn_reward[stage5_ids] = (front_obstacle & turning_obstacle & avoiding).float()
+                #上3つが合致したとき報酬
+                # obstacle_turn_reward[stage5_ids] = (front_obstacle & turning_obstacle & avoiding).float()
         else:
             # 従来の単一Stage処理
             if self.obstacle_stage in [0, 12]:
                 # 障害物なしステージの初期化
                 min_obstacle_dist = torch.full((self.num_envs,), 999.0, device=self.device)
                 collision = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
-                obstacle_penalty = torch.zeros(self.num_envs, device=self.device)
-                obstacle_approach_penalty = torch.zeros(self.num_envs, device=self.device)
+                # obstacle_penalty = torch.zeros(self.num_envs, device=self.device)
+                # obstacle_approach_penalty = torch.zeros(self.num_envs, device=self.device)
                 collision_penalty = torch.zeros(self.num_envs, device=self.device)
                 obstacle_pass_reward = torch.zeros(self.num_envs, device=self.device)
-                obstacle_turn_reward = torch.zeros(self.num_envs, device=self.device)
+                # obstacle_turn_reward = torch.zeros(self.num_envs, device=self.device)
             else:
                 # ステージに応じた障害物位置の収集
                 obstacle_pos_list = []
@@ -621,25 +642,21 @@ class UnicycleEnv(DirectRLEnv):
                     obstacle_pos_list.append(self.obstacle_long.data.root_pos_w[:, :2])
                 if self.obstacle_stage == 8:
                     obstacle_pos_list.append(torch.zeros_like(root_pos_w[:, :2]))
-                    
                 obstacle_pos = torch.stack(obstacle_pos_list, dim=1)
                 robot_radius = self.cfg.robot.spawn.radius
                 obstacle_radius = 0.3
-                
                 # 障害物との距離と衝突判定
                 center_dist = torch.norm(root_pos_w[:, None, :2] - obstacle_pos, dim=-1)
                 obstacle_surface_dist = torch.clamp(center_dist - robot_radius - obstacle_radius, min=0.0)
                 min_obstacle_dist = obstacle_surface_dist.min(dim=1).values
                 collision = (center_dist <= (robot_radius + obstacle_radius)).any(dim=1)
-                
                 # 障害物ペナルティ各種
-                obstacle_penalty = torch.clamp(1.0 - min_obstacle_dist, min=0.0)
+                # obstacle_penalty = torch.clamp(1.0 - min_obstacle_dist, min=0.0)
                 collision_penalty = torch.where(
                     collision,
                     torch.full_like(min_obstacle_dist, 1.0),
                     torch.zeros_like(min_obstacle_dist)
                 )
-                
                 # 障害物通過報酬
                 relative_pos = root_pos_w[:, None, :2] - obstacle_pos
                 forward_dist = torch.sum(relative_pos * goal_dir_w[:, None, :], dim=-1)
@@ -647,21 +664,18 @@ class UnicycleEnv(DirectRLEnv):
                 newly_passed = passed & (~self.obstacle_passed)
                 self.obstacle_passed |= passed
                 obstacle_pass_reward = torch.clamp(newly_passed.float().sum(dim=1), max=1.0)
-                
                 # 障害物回避・アプローチに関する計算
                 obstacle_vec = obstacle_pos - root_pos_w[:, None, :2]
                 obstacle_dist = torch.norm(obstacle_vec, dim=-1)
                 obstacle_dir = obstacle_vec / (obstacle_dist.unsqueeze(-1) + 1e-5)
                 obstacle_approach_speed = torch.sum(root_lin_vel[:, None, :2] * obstacle_dir, dim=-1)
-                
                 min_obstacle_approach_speed = obstacle_approach_speed.max(dim=1).values
-                obstacle_approach_penalty = torch.clamp(min_obstacle_approach_speed, min=0.0) #速度依存1.0 m/s以上で走れば1を超
-                
+                # obstacle_approach_penalty = torch.clamp(min_obstacle_approach_speed, min=0.0) #速度依存1.0 m/s以上で走れば1を超
                 forward_dist_obs = torch.sum(obstacle_vec * goal_dir_w[:, None, :], dim=-1)
                 front_obstacle = ((forward_dist_obs > 0.0) & (forward_dist_obs < 1.5)).any(dim=1)
                 turning_obstacle = torch.abs(root_ang_vel[:, 2]) > 0.1
                 avoiding = min_obstacle_approach_speed < 0.0
-                obstacle_turn_reward = (front_obstacle & turning_obstacle & avoiding).float()
+                # obstacle_turn_reward = (front_obstacle & turning_obstacle & avoiding).float()
         #ヒートマップ報酬
         height = self.current_heightmap
         obstacle_height = torch.clamp(height - 0.1, min=0.0, max=1.0)
@@ -697,11 +711,14 @@ class UnicycleEnv(DirectRLEnv):
             1.0 - torch.abs(self.actions[:, 0]),
             torch.zeros_like(self.actions[:, 0]),
         )
+        #進捗がない場合は停止、それ以外は速度を調整
         personal_stop_reward = torch.where(
             no_progress_done,
             stop_reward,
             personal_speed_reward,
         )
+        # stop_rewardに切り替わった後、停止できたか判定
+        stop_completed = no_progress_done & (torch.abs(self.actions[:, 0]) < 0.05)
         # 最短距離を更新
         self.best_goal_dist = torch.where(
             self.prev_goal_valid,
@@ -800,13 +817,13 @@ class UnicycleEnv(DirectRLEnv):
                 + 10.0 * time_bonus                 # ゴール到達までの早さに応じたボーナス
                 # --- 基本移動関連 ---
                 + 0.1 * forward_reward              # 前方向へ進んでいることに対する小さな報酬
-                + 0.1 * turn_reward                 # 一定以上の旋回行動を行っていることへの報酬
+                + 0.15 * turn_reward                 # 一定以上の旋回行動を行っていることへの報酬
                 + 0.05 * back_reward                # 後進を誘発するための報酬
                 # --- 障害物関連（報酬・ペナルティ） ---
-                - obstacle_penalty                  # 障害物に近づきすぎたときのペナルティ
-                - obstacle_approach_penalty         # 障害物へ向かって高速接近しているときのペナルティ
+                # - obstacle_penalty                  # 障害物に近づきすぎたときのペナルティ
+                # - obstacle_approach_penalty         # 障害物へ向かって高速接近しているときのペナルティ
                 - 5.0 * collision_penalty           # 障害物と衝突したときのペナルティ
-                + 0.3 * obstacle_turn_reward        # 障害物の手前で上手に方向転換（回避）できたときの報酬
+                # + 0.3 * obstacle_turn_reward        # 障害物の手前で上手に方向転換（回避）できたときの報酬
                 + 5.0 * obstacle_pass_reward        # 障害物を無事に通過したときの報酬（1個につき5.0）
                 - 3.0 * obstacle_space_penalty      # ロボットに障害物が近いほど罰則
                 + 0.1 * safe_reward                 # ロボット周囲に障害物がなければ微小報酬
@@ -834,10 +851,12 @@ class UnicycleEnv(DirectRLEnv):
             + 0.1 * turn_reward                 # 一定以上の旋回行動を行っていることへの報酬
             + 0.05 * back_reward                # 後進を誘発するための報酬
             # --- 障害物関連（報酬・ペナルティ） ---
-            - obstacle_penalty                  # 障害物に近づきすぎたときのペナルティ
-            - obstacle_approach_penalty         # 障害物へ向かって高速接近しているときのペナルティ
+            # -座標による障害物回避-
+            # - obstacle_penalty                  # 障害物に近づきすぎたときのペナルティ
+            # - obstacle_approach_penalty         # 障害物へ向かって高速接近しているときのペナルティ
             - 5.0 * collision_penalty           # 障害物と衝突したときのペナルティ
-            + 0.3 * obstacle_turn_reward        # 障害物の手前で上手に方向転換（回避）できたときの報酬
+            # + 0.3 * obstacle_turn_reward        # 障害物の手前で上手に方向転換（回避）できたときの報酬
+            # -ヒートマップによる障害物回避-
             + 5.0 * obstacle_pass_reward        # 障害物を無事に通過したときの報酬（1個につき5.0）
             - 3.0 * obstacle_space_penalty      # ロボットに障害物が近いほど罰則
             + 0.1 * safe_reward                 # ロボット周囲に障害物がなければ微小報酬
@@ -939,8 +958,11 @@ class UnicycleEnv(DirectRLEnv):
         self.extras["time_out"] = time_out.clone()
         # 1秒以上、前進しようとしているのに動かない
         stopped_too_long = self.stop_count >= self.stop_threshold
-        terminated = died | stopped_too_long | self.safe_stop_done
-        terminated = torch.zeros_like(time_out)
+        no_progress_done = self.no_progress_count >= self.no_progress_threshold
+        stop_completed = no_progress_done & (torch.abs(self.actions[:, 0]) < 0.05)
+        terminated = died | stopped_too_long | stop_completed | self.safe_stop_done
+        # 終了条件無効
+        # terminated = torch.zeros_like(time_out)
         # ==========================================
         # env0のEpisode終了時に最終結果を保存
         # ==========================================
@@ -954,9 +976,9 @@ class UnicycleEnv(DirectRLEnv):
                 "turn": self.episode_turn_reward[0].item(),
                 "back": self.episode_back_reward[0].item(),
                 "obstacle": self.episode_obstacle_penalty[0].item(),
-                "approach": self.episode_obstacle_approach_penalty[0].item(),
+                # "approach": self.episode_obstacle_approach_penalty[0].item(),
                 "collision": self.episode_collision_penalty[0].item(),
-                "obstacle_turn": self.episode_obstacle_turn_reward[0].item(),
+                # "obstacle_turn": self.episode_obstacle_turn_reward[0].item(),
                 "obstacle_pass": self.episode_obstacle_pass_reward[0].item(),
                 "space": self.episode_obstacle_space_penalty[0].item(),
                 "safe": self.episode_safe_reward[0].item(),
@@ -970,10 +992,10 @@ class UnicycleEnv(DirectRLEnv):
             self.episode_forward_reward[0] = 0
             self.episode_turn_reward[0] = 0
             self.episode_back_reward[0] = 0
-            self.episode_obstacle_penalty[0] = 0
-            self.episode_obstacle_approach_penalty[0] = 0
+            # self.episode_obstacle_penalty[0] = 0
+            # self.episode_obstacle_approach_penalty[0] = 0
             self.episode_collision_penalty[0] = 0
-            self.episode_obstacle_turn_reward[0] = 0
+            # self.episode_obstacle_turn_reward[0] = 0
             self.episode_obstacle_pass_reward[0] = 0
             self.episode_obstacle_space_penalty[0] = 0
             self.episode_safe_reward[0] = 0

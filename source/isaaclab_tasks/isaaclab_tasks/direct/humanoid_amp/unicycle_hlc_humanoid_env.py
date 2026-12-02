@@ -20,6 +20,9 @@ from .humanoid_amp_env import (
 )
 import gymnasium as gym
 import numpy as np
+import csv
+import omni.usd
+from pxr import Gf, Sdf, UsdGeom, UsdPhysics
 
 class LLCPolicy(nn.Module):
     def __init__(self):
@@ -41,7 +44,7 @@ class LLCPolicy(nn.Module):
 class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
     cfg: UnicycleHLCHumanoid28EnvCfg
     def __init__(self, cfg, render_mode=None, **kwargs):
-        self.obstacle_stage = 0
+        self.obstacle_stage = 10
         self._heightmap_generator = None
         self.pushable_color = None
         super().__init__(cfg, render_mode, **kwargs)
@@ -60,11 +63,9 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
                 dtype=np.float32,
             ),
         })
-
         self.single_observation_space = gym.spaces.Dict({
             "policy": hlc_policy_space,
         })
-
         self.observation_space = gym.spaces.Dict({
             "policy": hlc_policy_space,
         })
@@ -80,7 +81,6 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
         # self.front_marker = VisualizationMarkers(front_marker_cfg)        
         self._heightmap_generator_humanoid = HeightMapGenerator(resolution=0.05, map_size=3.2, device=self.device, gui_enabled=False, num_envs=self.num_envs,)
         # self._heightmap_generator = HeightMapGenerator(resolution=0.05, map_size=3.2, device=self.device, gui_enabled=False)
-
         # LLCポリシーのロード
         self._llc_policy_path = (
             "logs/skrl/humanoid_amp_walk/"
@@ -107,22 +107,76 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             llc_checkpoint["observation_preprocessor"]["running_variance"]
             .to(self.device).float()
         )
+        #動作記録
+        self.log_step = 0
+        self.log_interval = 1
+        self.csv_file = open(
+            "/tmp/hlc_humanoid_tracking.csv",
+            "w",
+            newline=""
+        )
+        self.csv_writer = csv.writer(self.csv_file)
+        self.csv_writer.writerow([
+            "time",
+            "hlc_v",
+            "hlc_omega",
+            "target_yaw",
+            "root_x",
+            "root_y",
+            "root_yaw",
+            "root_omega",
+            "root_vx",
+            "root_vy",
+            "velocity_yaw",
+        ])
+
+    def _create_pendulum_joints(self):
+        stage = omni.usd.get_context().get_stage()
+
+        for env_id in range(self.num_envs):
+            pole_path = f"/World/envs/env_{env_id}/PendulumPole"
+            panel_path = f"/World/envs/env_{env_id}/PendulumPanel"
+
+            joint_path = f"/World/envs/env_{env_id}/PendulumJoint"
+            joint = UsdPhysics.RevoluteJoint.Define(stage, joint_path)
+
+            # ポールと板を接続
+            joint.CreateBody0Rel().SetTargets([Sdf.Path(pole_path)])
+            joint.CreateBody1Rel().SetTargets([Sdf.Path(panel_path)])
+
+            joint.CreateAxisAttr("Y")
+
+            # ポールの中心を支点にする
+            joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 0.0))
+
+            # 板の上端を接続位置にする
+            joint.CreateLocalPos1Attr(Gf.Vec3f(0.0, 0.0, 0.5))
+
+            joint.CreateLowerLimitAttr(-45.0)
+            joint.CreateUpperLimitAttr(45.0)
+            joint.CreateBreakForceAttr(1.0e20)
+            joint.CreateBreakTorqueAttr(1.0e20)
 
     def _setup_scene(self):
         self.robot = Articulation(self.cfg.robot)
         # self.unicycle = RigidObject(self.cfg.unicycle)
         # self.camera = Camera(self.cfg.camera)
         self.camera_humanoid = Camera(self.cfg.camera_humanoid)
-        if self.obstacle_stage in [1, 2, 3, 4, 5, 7, 9, 10]:
+        # Cloth
+        # self.cfg.cloth.spawn.func(
+        #     self.cfg.cloth.prim_path,
+        #     self.cfg.cloth.spawn,
+        # )
+        if self.obstacle_stage in [1, 2, 3, 4, 5, 7, 9, 10, 11]:
             self.obstacle1 = RigidObject(self.cfg.obstacle1)
             self.scene.rigid_objects["obstacle1"] = self.obstacle1
-        if self.obstacle_stage in [2, 5, 7, 9, 10]:
+        if self.obstacle_stage in [2, 5, 7, 9, 10, 11]:
             self.obstacle2 = RigidObject(self.cfg.obstacle2)
             self.scene.rigid_objects["obstacle2"] = self.obstacle2
         if self.obstacle_stage == 5:
             self.obstacle3 = RigidObject(self.cfg.obstacle3)
             self.scene.rigid_objects["obstacle3"] = self.obstacle3
-        if self.obstacle_stage in [5, 6, 11]:
+        if self.obstacle_stage in [5, 6,]:
             self.obstacle_long = RigidObject(self.cfg.obstacle_long)
             self.scene.rigid_objects["obstacle_long"] = self.obstacle_long
         if self.obstacle_stage in [7, 8, 9, 10, 11, 12]:
@@ -137,15 +191,21 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
         if self.obstacle_stage in [12]:
             self.obstacle_wallb = RigidObject(self.cfg.obstacle_wallb)
             self.scene.rigid_objects["obstacle_wallb"] = self.obstacle_wallb
-        if self.obstacle_stage in [8, 9, 10]:
+        if self.obstacle_stage in [8, 9, 10, 11]:
             self.obstacle_pushable1 = RigidObject(self.cfg.obstacle_pushable1)
             self.scene.rigid_objects["obstacle_pushable1"] = self.obstacle_pushable1
-        if self.obstacle_stage in [10]:
+        if self.obstacle_stage in [11]:
             self.obstacle_pushable2 = RigidObject(self.cfg.obstacle_pushable2)
             self.scene.rigid_objects["obstacle_pushable2"] = self.obstacle_pushable2
-        if self.obstacle_stage in [10]:
+        if self.obstacle_stage in [10, 11]:
             self.obstacle_pushable3 = RigidObject(self.cfg.obstacle_pushable3)
             self.scene.rigid_objects["obstacle_pushable3"] = self.obstacle_pushable3
+        # 振り子板
+        if self.obstacle_stage == 10:
+            self.pendulum_panel = RigidObject(self.cfg.pendulum_panel)
+            self.scene.rigid_objects["pendulum_panel"] = self.pendulum_panel
+            self.pendulum_pole = RigidObject(self.cfg.pendulum_pole)
+            self.scene.rigid_objects["pendulum_pole"] = self.pendulum_pole
         spawn_ground_plane(
             prim_path="/World/ground",
             cfg=GroundPlaneCfg(
@@ -157,6 +217,8 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             ),
         )
         self.scene.clone_environments(copy_from_source=False)
+        if self.obstacle_stage == 10:
+            self._create_pendulum_joints()
         if self.device == "cpu":
             self.scene.filter_collisions(global_prim_paths=["/World/ground"])
         self.scene.articulations["robot"] = self.robot
@@ -185,13 +247,13 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             torch.sin(self.target_yaw + self.target_omega * dt),
             torch.cos(self.target_yaw + self.target_omega * dt),
         )
-        # #semseg各クラスがID割り当てられたときに、pushableのIDを探す
-        # if self.pushable_color is None:
-        #     semantic_info = self.camera_humanoid.data.info[0]["semantic_segmentation"]["idToLabels"]
-        #     self.pushable_color = next(
-        #         ast.literal_eval(k) for k, v in semantic_info.items()
-        #         if v.get("class") == "pushable"
-        #     )
+        #semseg各クラスがID割り当てられたときに、pushableのIDを探す
+        if self.pushable_color is None:
+            semantic_info = self.camera_humanoid.data.info[0]["semantic_segmentation"]["idToLabels"]
+            self.pushable_color = next(
+                ast.literal_eval(k) for k, v in semantic_info.items()
+                if v.get("class") == "pushable"
+            )
 
     def _get_observations(self):
         self._update_humanoid_heightmap()
@@ -204,6 +266,28 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             self.scene.env_origins[:, :2]
             + torch.tensor([6.0, 0.0], device=self.device)
         )
+        # 軌跡・追従遅延の記録 /tmp/hlc_humanoid_tracking.csv
+        if self.log_step % self.log_interval == 0:
+            velocity_yaw = torch.atan2(
+                root_lin_vel_w[:, 1],
+                root_lin_vel_w[:, 0],
+            )
+            env_id = 0
+            self.csv_writer.writerow([
+                self.log_step * self.cfg.sim.dt * self.cfg.decimation,
+                self.target_v[env_id].item(),
+                self.target_omega[env_id].item(),
+                self.target_yaw[env_id].item(),
+                root_pos_w[env_id, 0].item(),
+                root_pos_w[env_id, 1].item(),
+                robot_yaw[env_id].item(),
+                root_ang_vel_w[env_id, 2].item(),
+                root_lin_vel_w[env_id, 0].item(),
+                root_lin_vel_w[env_id, 1].item(),
+                velocity_yaw[env_id].item(),
+            ])
+            self.csv_file.flush()
+        self.log_step += 1
         # ゴールマーカーの位置を更新
         goal_marker_pos = torch.cat(
             [
@@ -407,11 +491,10 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             obstacles = [
                 self.obstacle_pushable1,
                 self.obstacle1,
-                self.obstacle_pushable2,
                 self.obstacle2,
                 self.obstacle_pushable3,
             ]
-            ys = [-1.4, -0.7, 0.0, 0.7, 1.4]
+            ys = [-1.4, -0.7, 0.7, 1.4]
             for obstacle, y in zip(obstacles, ys):
                 pos = torch.zeros((num_envs, 3), device=self.device)
                 pos[:, 0] = 3.0
@@ -420,6 +503,49 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
                 obstacle_state = obstacle.data.default_root_state[env_ids].clone()
                 obstacle_state[:, :3] = pos + self.scene.env_origins[env_ids]
                 obstacle.write_root_pose_to_sim(obstacle_state[:, :7], env_ids)
+            for wall, y in [(self.obstacle_wallr, -2.0), (self.obstacle_walll, 2.0)]:
+                wall_state = wall.data.default_root_state[env_ids].clone()
+                wall_state[:, :3] = torch.tensor([3.0, y, 1.0], device=self.device) + self.scene.env_origins[env_ids]
+                wall.write_root_pose_to_sim(wall_state[:, :7], env_ids)
+        elif self.obstacle_stage == 11:
+            obstacles = [
+                self.obstacle_pushable1,
+                self.obstacle1,
+                self.obstacle_pushable2,
+                self.obstacle2,
+                self.obstacle_pushable3,
+            ]
+
+            min_robot_dist = 1.5  # ロボットから最低1.5m
+            min_obstacle_dist = 0.7  # 障害物同士の最低距離
+
+            positions = []
+
+            for obstacle in obstacles:
+                pos = torch.zeros((num_envs, 3), device=self.device)
+
+                for i in range(num_envs):
+                    while True:
+                        x = torch.empty(1, device=self.device).uniform_(1.5, 5.0).item()
+                        y = torch.empty(1, device=self.device).uniform_(-1.8, 1.8).item()
+
+                        # ロボットのスポーン位置から離す
+                        if x**2 + y**2 < min_robot_dist**2:
+                            continue
+
+                        # 障害物同士の距離を確保
+                        if any((x - px)**2 + (y - py)**2 < min_obstacle_dist**2
+                            for px, py in positions[i::num_envs]):
+                            continue
+
+                        break
+
+                    pos[i] = torch.tensor([x, y, 1.0], device=self.device)
+
+                obstacle_state = obstacle.data.default_root_state[env_ids].clone()
+                obstacle_state[:, :3] = pos + self.scene.env_origins[env_ids]
+                obstacle.write_root_pose_to_sim(obstacle_state[:, :7], env_ids)
+
             for wall, y in [(self.obstacle_wallr, -2.0), (self.obstacle_walll, 2.0)]:
                 wall_state = wall.data.default_root_state[env_ids].clone()
                 wall_state[:, :3] = torch.tensor([3.0, y, 1.0], device=self.device) + self.scene.env_origins[env_ids]

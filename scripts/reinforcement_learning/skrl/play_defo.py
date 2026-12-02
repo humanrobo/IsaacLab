@@ -316,7 +316,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, expe
             states = env.state()
 
             #ゴール達成率確認用
-            #episode終了条件を満たした場合はplayを終了する
+            # episode終了条件を満たした場合はplayを終了する
             # if terminated.any() or truncated.any():
             #     print("Episode finished. Stopping play.")
             #     break

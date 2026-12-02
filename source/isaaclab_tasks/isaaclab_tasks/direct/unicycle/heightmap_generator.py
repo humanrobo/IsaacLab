@@ -282,6 +282,9 @@ class HeightMapGenerator:
 
     # 高さをカメラ位置で正規化
     def normalize_heightmap(self, height_map, ground_height, camera_height):
+        if isinstance(camera_height, torch.Tensor) and camera_height.ndim == 1:
+            camera_height = camera_height[:, None, None]
+
         height_map = (height_map - ground_height) / (
             camera_height - ground_height
         )
