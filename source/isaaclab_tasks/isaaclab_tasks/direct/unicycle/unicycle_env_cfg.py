@@ -79,31 +79,29 @@ class UnicycleEnvCfg(DirectRLEnvCfg):
     obstacle1 = RigidObjectCfg(
         prim_path="/World/envs/env_.*/Obstacle1",
         spawn=sim_utils.CuboidCfg(
-            size=(0.5, 0.5, 1.0),
+            size=(0.5, 0.5, 0.5),
             rigid_props=sim_utils.RigidBodyPropertiesCfg(
                 kinematic_enabled=True,
             ),
             collision_props=sim_utils.CollisionPropertiesCfg(),
         ),
         init_state=RigidObjectCfg.InitialStateCfg(
-            pos=(2.5, 0.0, 0.25),
+            pos=(2.5, 0.0, 0.0),
         ),
     )
-
     obstacle2 = RigidObjectCfg(
         prim_path="/World/envs/env_.*/Obstacle2",
         spawn=sim_utils.CuboidCfg(
-            size=(0.5, 0.5, 1.0),
+            size=(0.5, 0.5, 0.5),
             rigid_props=sim_utils.RigidBodyPropertiesCfg(
                 kinematic_enabled=True,
             ),
             collision_props=sim_utils.CollisionPropertiesCfg(),
         ),
         init_state=RigidObjectCfg.InitialStateCfg(
-            pos=(2.5, 0.0, 0.25),
+            pos=(2.5, 0.0, 0.0),
         ),
     )
-
     obstacle3 = RigidObjectCfg(
         prim_path="/World/envs/env_.*/Obstacle3",
         spawn=sim_utils.CuboidCfg(
@@ -133,7 +131,7 @@ class UnicycleEnvCfg(DirectRLEnvCfg):
     obstacle_wallr = RigidObjectCfg(
         prim_path="/World/envs/env_.*/ObstacleWallR",
         spawn=sim_utils.CuboidCfg(
-            size=(8.0, 0.5, 1.0),
+            size=(8.0, 0.5, 0.5),
             rigid_props=sim_utils.RigidBodyPropertiesCfg(
                 kinematic_enabled=True,
             ),
@@ -146,7 +144,7 @@ class UnicycleEnvCfg(DirectRLEnvCfg):
     obstacle_walll = RigidObjectCfg(
         prim_path="/World/envs/env_.*/ObstacleWallL",
         spawn=sim_utils.CuboidCfg(
-            size=(8.0, 0.5, 1.0),
+            size=(8.0, 0.5, 0.5),
             rigid_props=sim_utils.RigidBodyPropertiesCfg(
                 kinematic_enabled=True,
             ),
@@ -187,7 +185,7 @@ class UnicycleEnvCfg(DirectRLEnvCfg):
     obstacle_pushable1 = RigidObjectCfg(
         prim_path="/World/envs/env_.*/PushableObstacle1",
         spawn=sim_utils.CuboidCfg(
-            size=(0.5, 0.4, 1.0),
+            size=(0.5, 0.4, 0.5),
             visual_material=sim_utils.PreviewSurfaceCfg(
                 diffuse_color=(0.0, 0.0, 1.0),
             ),
@@ -201,7 +199,7 @@ class UnicycleEnvCfg(DirectRLEnvCfg):
     obstacle_pushable2 = RigidObjectCfg(
         prim_path="/World/envs/env_.*/PushableObstacle2",
         spawn=sim_utils.CuboidCfg(
-            size=(0.5, 0.4, 1.0),
+            size=(0.5, 0.4, 0.5),
             visual_material=sim_utils.PreviewSurfaceCfg(
                 diffuse_color=(0.0, 0.0, 1.0),
             ),
@@ -215,7 +213,7 @@ class UnicycleEnvCfg(DirectRLEnvCfg):
     obstacle_pushable3 = RigidObjectCfg(
         prim_path="/World/envs/env_.*/PushableObstacle3",
         spawn=sim_utils.CuboidCfg(
-            size=(0.5, 0.4, 1.0),
+            size=(0.5, 0.4, 0.5),
             visual_material=sim_utils.PreviewSurfaceCfg(
                 diffuse_color=(0.0, 0.0, 1.0),
             ),

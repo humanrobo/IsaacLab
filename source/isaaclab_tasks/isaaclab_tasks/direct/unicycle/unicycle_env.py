@@ -33,11 +33,11 @@ class UnicycleEnv(DirectRLEnv):
     cfg: UnicycleEnvCfg
 
     def __init__(self, cfg: UnicycleEnvCfg, render_mode: str | None = None, **kwargs):
-        self.obstacle_stage = None
+        self.obstacle_stage = 10
         super().__init__(cfg, render_mode, **kwargs)
         self.obstacle_stages = torch.full(
             (self.num_envs,),
-            5,
+            -1,
             dtype=torch.long,
             device=self.device,
         )
@@ -74,7 +74,7 @@ class UnicycleEnv(DirectRLEnv):
         # ==========================================
         # 報酬用変数
         # ==========================================
-        self.obstacle_passed = torch.zeros((self.num_envs, 4), dtype=torch.bool, device=self.device)
+        self.obstacle_passed = torch.zeros((self.num_envs, 2), dtype=torch.bool, device=self.device)
         self.prev_root_pos = torch.zeros(
             (self.num_envs, 3),
             device=self.device
@@ -193,95 +193,43 @@ class UnicycleEnv(DirectRLEnv):
             gui_update_interval=10,
         )
 
-    # def _setup_scene(self):
-    #     self.robot = RigidObject(self.cfg.robot)
-    #     # self.camera = Camera(self.cfg.camera)
-    #     self.ray_caster = MultiMeshRayCaster(self.cfg.ray_caster)
-    #     if self.obstacle_stage in [1, 2, 3, 4, 5, 7, 9, 10]:
-    #         self.obstacle1 = RigidObject(self.cfg.obstacle1)
-    #         self.scene.rigid_objects["obstacle1"] = self.obstacle1
-    #     if self.obstacle_stage in [2, 5, 7, 9, 10]:
-    #         self.obstacle2 = RigidObject(self.cfg.obstacle2)
-    #         self.scene.rigid_objects["obstacle2"] = self.obstacle2
-    #     if self.obstacle_stage == 5:
-    #         self.obstacle3 = RigidObject(self.cfg.obstacle3)
-    #         self.scene.rigid_objects["obstacle3"] = self.obstacle3
-    #     if self.obstacle_stage in [5, 6, 11]:
-    #         self.obstacle_long = RigidObject(self.cfg.obstacle_long)
-    #         self.scene.rigid_objects["obstacle_long"] = self.obstacle_long
-    #     if self.obstacle_stage in [7, 8, 9, 10, 11, 12]:
-    #         self.obstacle_wallr = RigidObject(self.cfg.obstacle_wallr)
-    #         self.scene.rigid_objects["obstacle_wallr"] = self.obstacle_wallr
-    #     if self.obstacle_stage in [7, 8, 9, 10, 11, 12]:
-    #         self.obstacle_walll = RigidObject(self.cfg.obstacle_walll)
-    #         self.scene.rigid_objects["obstacle_walll"] = self.obstacle_walll
-    #     if self.obstacle_stage in [12]:
-    #         self.obstacle_wallf = RigidObject(self.cfg.obstacle_wallf)
-    #         self.scene.rigid_objects["obstacle_wallf"] = self.obstacle_wallf
-    #     if self.obstacle_stage in [12]:
-    #         self.obstacle_wallb = RigidObject(self.cfg.obstacle_wallb)
-    #         self.scene.rigid_objects["obstacle_wallb"] = self.obstacle_wallb
-    #     if self.obstacle_stage in [8, 9, 10]:
-    #         self.obstacle_pushable1 = RigidObject(self.cfg.obstacle_pushable1)
-    #         self.scene.rigid_objects["obstacle_pushable1"] = self.obstacle_pushable1
-    #     if self.obstacle_stage in [10]:
-    #         self.obstacle_pushable2 = RigidObject(self.cfg.obstacle_pushable2)
-    #         self.scene.rigid_objects["obstacle_pushable2"] = self.obstacle_pushable2
-    #     if self.obstacle_stage in [10]:
-    #         self.obstacle_pushable3 = RigidObject(self.cfg.obstacle_pushable3)
-    #         self.scene.rigid_objects["obstacle_pushable3"] = self.obstacle_pushable3
-    #     stage = self.sim.stage
-    #     barrier_path = "/World/envs/env_0/Robot/Barrier"
-    #     barrier = UsdGeom.Cube.Define(stage, barrier_path)
-    #     barrier.CreateSizeAttr(1.0)
-    #     xform = UsdGeom.Xformable(barrier.GetPrim())
-    #     xform.AddTranslateOp().Set(Gf.Vec3d(0.30, 0.0, 0.25))
-    #     xform.AddScaleOp().Set(Gf.Vec3d(0.025, 0.25, 0.25))
-    #     UsdPhysics.CollisionAPI.Apply(barrier.GetPrim())
-    #     UsdGeom.Imageable(barrier.GetPrim()).MakeInvisible()
-
-    #     spawn_ground_plane(
-    #         prim_path="/World/ground",
-    #         cfg=GroundPlaneCfg(
-    #             physics_material=sim_utils.RigidBodyMaterialCfg(
-    #                 static_friction=1.0,
-    #                 dynamic_friction=1.0,
-    #                 restitution=0.0,
-    #             ),
-    #         ),
-    #     )
-    #     self.scene.clone_environments(copy_from_source=False)
-    #     if self.device == "cpu":
-    #         self.scene.filter_collisions(global_prim_paths=["/World/ground"])
-    #     self.scene.rigid_objects["robot"] = self.robot
-    #     # self.scene.sensors["camera"] = self.camera
-    #     self.scene.sensors["ray_caster"] = self.ray_caster
-    #     light_cfg = sim_utils.DomeLightCfg(
-    #         intensity=2000.0,
-    #         color=(0.75, 0.75, 0.75),
-    #     )
-    #     light_cfg.func("/World/Light", light_cfg)
-
     def _setup_scene(self):
         self.robot = RigidObject(self.cfg.robot)
         self.camera = Camera(self.cfg.camera)
         # self.ray_caster = MultiMeshRayCaster(self.cfg.ray_caster)
-        self.obstacle1 = RigidObject(self.cfg.obstacle1)
-        self.scene.rigid_objects["obstacle1"] = self.obstacle1
-        self.obstacle2 = RigidObject(self.cfg.obstacle2)
-        self.scene.rigid_objects["obstacle2"] = self.obstacle2
-        self.obstacle3 = RigidObject(self.cfg.obstacle3)
-        self.scene.rigid_objects["obstacle3"] = self.obstacle3
-        self.obstacle_long = RigidObject(self.cfg.obstacle_long)
-        self.scene.rigid_objects["obstacle_long"] = self.obstacle_long
-        self.obstacle_wallr = RigidObject(self.cfg.obstacle_wallr)
-        self.scene.rigid_objects["obstacle_wallr"] = self.obstacle_wallr
-        self.obstacle_walll = RigidObject(self.cfg.obstacle_walll)
-        self.scene.rigid_objects["obstacle_walll"] = self.obstacle_walll
-        self.obstacle_wallf = RigidObject(self.cfg.obstacle_wallf)
-        self.scene.rigid_objects["obstacle_wallf"] = self.obstacle_wallf
-        self.obstacle_wallb = RigidObject(self.cfg.obstacle_wallb)
-        self.scene.rigid_objects["obstacle_wallb"] = self.obstacle_wallb
+        if self.obstacle_stage in [1, 2, 3, 4, 5, 7, 9, 10]:
+            self.obstacle1 = RigidObject(self.cfg.obstacle1)
+            self.scene.rigid_objects["obstacle1"] = self.obstacle1
+        if self.obstacle_stage in [2, 5, 7, 9, 10]:
+            self.obstacle2 = RigidObject(self.cfg.obstacle2)
+            self.scene.rigid_objects["obstacle2"] = self.obstacle2
+        if self.obstacle_stage == 5:
+            self.obstacle3 = RigidObject(self.cfg.obstacle3)
+            self.scene.rigid_objects["obstacle3"] = self.obstacle3
+        if self.obstacle_stage in [5, 6, 11]:
+            self.obstacle_long = RigidObject(self.cfg.obstacle_long)
+            self.scene.rigid_objects["obstacle_long"] = self.obstacle_long
+        if self.obstacle_stage in [7, 8, 9, 10, 11, 12]:
+            self.obstacle_wallr = RigidObject(self.cfg.obstacle_wallr)
+            self.scene.rigid_objects["obstacle_wallr"] = self.obstacle_wallr
+        if self.obstacle_stage in [7, 8, 9, 10, 11, 12]:
+            self.obstacle_walll = RigidObject(self.cfg.obstacle_walll)
+            self.scene.rigid_objects["obstacle_walll"] = self.obstacle_walll
+        if self.obstacle_stage in [12]:
+            self.obstacle_wallf = RigidObject(self.cfg.obstacle_wallf)
+            self.scene.rigid_objects["obstacle_wallf"] = self.obstacle_wallf
+        if self.obstacle_stage in [12]:
+            self.obstacle_wallb = RigidObject(self.cfg.obstacle_wallb)
+            self.scene.rigid_objects["obstacle_wallb"] = self.obstacle_wallb
+        if self.obstacle_stage in [8, 9, 10]:
+            self.obstacle_pushable1 = RigidObject(self.cfg.obstacle_pushable1)
+            self.scene.rigid_objects["obstacle_pushable1"] = self.obstacle_pushable1
+        if self.obstacle_stage in [10]:
+            self.obstacle_pushable2 = RigidObject(self.cfg.obstacle_pushable2)
+            self.scene.rigid_objects["obstacle_pushable2"] = self.obstacle_pushable2
+        if self.obstacle_stage in [10]:
+            self.obstacle_pushable3 = RigidObject(self.cfg.obstacle_pushable3)
+            self.scene.rigid_objects["obstacle_pushable3"] = self.obstacle_pushable3
         stage = self.sim.stage
         barrier_path = "/World/envs/env_0/Robot/Barrier"
         barrier = UsdGeom.Cube.Define(stage, barrier_path)
@@ -313,6 +261,58 @@ class UnicycleEnv(DirectRLEnv):
             color=(0.75, 0.75, 0.75),
         )
         light_cfg.func("/World/Light", light_cfg)
+
+    # def _setup_scene(self):
+    #     self.robot = RigidObject(self.cfg.robot)
+    #     self.camera = Camera(self.cfg.camera)
+    #     # self.ray_caster = MultiMeshRayCaster(self.cfg.ray_caster)
+    #     self.obstacle1 = RigidObject(self.cfg.obstacle1)
+    #     self.scene.rigid_objects["obstacle1"] = self.obstacle1
+    #     self.obstacle2 = RigidObject(self.cfg.obstacle2)
+    #     self.scene.rigid_objects["obstacle2"] = self.obstacle2
+    #     self.obstacle3 = RigidObject(self.cfg.obstacle3)
+    #     self.scene.rigid_objects["obstacle3"] = self.obstacle3
+    #     self.obstacle_long = RigidObject(self.cfg.obstacle_long)
+    #     self.scene.rigid_objects["obstacle_long"] = self.obstacle_long
+    #     self.obstacle_wallr = RigidObject(self.cfg.obstacle_wallr)
+    #     self.scene.rigid_objects["obstacle_wallr"] = self.obstacle_wallr
+    #     self.obstacle_walll = RigidObject(self.cfg.obstacle_walll)
+    #     self.scene.rigid_objects["obstacle_walll"] = self.obstacle_walll
+    #     self.obstacle_wallf = RigidObject(self.cfg.obstacle_wallf)
+    #     self.scene.rigid_objects["obstacle_wallf"] = self.obstacle_wallf
+    #     self.obstacle_wallb = RigidObject(self.cfg.obstacle_wallb)
+    #     self.scene.rigid_objects["obstacle_wallb"] = self.obstacle_wallb
+    #     stage = self.sim.stage
+    #     barrier_path = "/World/envs/env_0/Robot/Barrier"
+    #     barrier = UsdGeom.Cube.Define(stage, barrier_path)
+    #     barrier.CreateSizeAttr(1.0)
+    #     xform = UsdGeom.Xformable(barrier.GetPrim())
+    #     xform.AddTranslateOp().Set(Gf.Vec3d(0.30, 0.0, 0.25))
+    #     xform.AddScaleOp().Set(Gf.Vec3d(0.025, 0.25, 0.25))
+    #     UsdPhysics.CollisionAPI.Apply(barrier.GetPrim())
+    #     UsdGeom.Imageable(barrier.GetPrim()).MakeInvisible()
+
+    #     spawn_ground_plane(
+    #         prim_path="/World/ground",
+    #         cfg=GroundPlaneCfg(
+    #             physics_material=sim_utils.RigidBodyMaterialCfg(
+    #                 static_friction=1.0,
+    #                 dynamic_friction=1.0,
+    #                 restitution=0.0,
+    #             ),
+    #         ),
+    #     )
+    #     self.scene.clone_environments(copy_from_source=False)
+    #     if self.device == "cpu":
+    #         self.scene.filter_collisions(global_prim_paths=["/World/ground"])
+    #     self.scene.rigid_objects["robot"] = self.robot
+    #     self.scene.sensors["camera"] = self.camera
+    #     # self.scene.sensors["ray_caster"] = self.ray_caster
+    #     light_cfg = sim_utils.DomeLightCfg(
+    #         intensity=2000.0,
+    #         color=(0.75, 0.75, 0.75),
+    #     )
+    #     light_cfg.func("/World/Light", light_cfg)
 
     def _pre_physics_step(self, actions: torch.Tensor):
         # actions: [num_envs, 2] -> [線速度, 角速度] を想定
@@ -366,12 +366,12 @@ class UnicycleEnv(DirectRLEnv):
                     1.0,
                 )
         #semseg各クラスがID割り当てられたときに、pushableのIDを探す
-        # if self.pushable_color is None:
-        #     semantic_info = self.camera.data.info[0]["semantic_segmentation"]["idToLabels"]
-        #     self.pushable_color = next(
-        #         ast.literal_eval(k) for k, v in semantic_info.items()
-        #         if v.get("class") == "pushable"
-        #     )
+        if self.pushable_color is None:
+            semantic_info = self.camera.data.info[0]["semantic_segmentation"]["idToLabels"]
+            self.pushable_color = next(
+                ast.literal_eval(k) for k, v in semantic_info.items()
+                if v.get("class") == "pushable"
+            )
 
     def _apply_action(self):
         # ユニサイクルモデルへの速度指令（Velocities）を直接適用
@@ -1176,7 +1176,7 @@ class UnicycleEnv(DirectRLEnv):
                 pos = torch.zeros((num_envs, 3), device=self.device)
                 pos[:, 0] = 3.0
                 pos[:, 1] = y
-                pos[:, 2] = 0.5
+                pos[:, 2] = 0.25
                 obstacle_state = obstacle.data.default_root_state[env_ids].clone()
                 obstacle_state[:, :3] = pos + self.scene.env_origins[env_ids]
                 obstacle.write_root_pose_to_sim(obstacle_state[:, :7], env_ids)

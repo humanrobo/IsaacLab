@@ -126,7 +126,7 @@ class UnicycleHLCHumanoid28EnvCfg(HumanoidAmpEnvCfg):
             semantic_tags=[("class", "pushable")],
         ),
         init_state=RigidObjectCfg.InitialStateCfg(
-            pos=(3.0, -1.4, 1.5),
+            pos=(3.0, 0.0, 1.5),
             rot=(1.0, 0.0, 0.0, 0.0),
         ),
     )
@@ -144,7 +144,7 @@ class UnicycleHLCHumanoid28EnvCfg(HumanoidAmpEnvCfg):
             semantic_tags=[("class", "pushable")],
         ),
         init_state=RigidObjectCfg.InitialStateCfg(
-            pos=(3.0, 0.0, 2.0),
+            pos=(2.75, 0.0, 2.0),
             rot=(1.0, 0.0, 0.0, 0.0),
         ),
     )

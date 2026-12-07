@@ -22,7 +22,8 @@ import gymnasium as gym
 import numpy as np
 import csv
 import omni.usd
-from pxr import Gf, Sdf, UsdGeom, UsdPhysics
+from pxr import Gf, Sdf, UsdGeom, UsdPhysics, Usd
+import copy
 
 class LLCPolicy(nn.Module):
     def __init__(self):
@@ -132,23 +133,47 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
 
     def _create_pendulum_joints(self):
         stage = omni.usd.get_context().get_stage()
+        print("Pole PhysX:", self.pendulum_pole.data.root_pos_w[0])
+        print("Panel PhysX:", self.pendulum_panel.data.root_pos_w[0])
 
         for env_id in range(self.num_envs):
             pole_path = f"/World/envs/env_{env_id}/PendulumPole"
             panel_path = f"/World/envs/env_{env_id}/PendulumPanel"
-
             joint_path = f"/World/envs/env_{env_id}/PendulumJoint"
-            joint = UsdPhysics.RevoluteJoint.Define(stage, joint_path)
+            # USD上のPoleとPanelの位置
+            stage = omni.usd.get_context().get_stage()
 
+            pole_prim = stage.GetPrimAtPath(pole_path)
+            panel_prim = stage.GetPrimAtPath(panel_path)
+
+            pole_usd_pos = (
+                UsdGeom.Xformable(pole_prim)
+                .ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+                .ExtractTranslation()
+            )
+
+            panel_usd_pos = (
+                UsdGeom.Xformable(panel_prim)
+                .ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+                .ExtractTranslation()
+            )
+
+            print(
+                f"Pole USD: ({pole_usd_pos[0]:.4f}, "
+                f"{pole_usd_pos[1]:.4f}, {pole_usd_pos[2]:.4f})"
+            )
+
+            print(
+                f"Panel USD: ({panel_usd_pos[0]:.4f}, "
+                f"{panel_usd_pos[1]:.4f}, {panel_usd_pos[2]:.4f})"
+            )
+            joint = UsdPhysics.RevoluteJoint.Define(stage, joint_path)
             # ポールと板を接続
             joint.CreateBody0Rel().SetTargets([Sdf.Path(pole_path)])
             joint.CreateBody1Rel().SetTargets([Sdf.Path(panel_path)])
-
             joint.CreateAxisAttr("Y")
-
             # ポールの中心を支点にする
             joint.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 0.0))
-
             # 板の上端を接続位置にする
             joint.CreateLocalPos1Attr(Gf.Vec3f(0.0, 0.0, 0.5))
 
@@ -156,6 +181,89 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             joint.CreateUpperLimitAttr(45.0)
             joint.CreateBreakForceAttr(1.0e20)
             joint.CreateBreakTorqueAttr(1.0e20)
+
+    def _reset_pendulum(self, env_ids, panel_pos):
+        num_envs = len(env_ids)
+
+        stage = omni.usd.get_context().get_stage()
+
+        # =================================
+        # 板の配置
+        # =================================
+        panel_state = self.pendulum_panel.data.default_root_state[env_ids].clone()
+        panel_state[:, :3] = panel_pos + self.scene.env_origins[env_ids]
+        panel_state[:, 3:7] = torch.tensor(
+            [1.0, 0.0, 0.0, 0.0], device=self.device
+        )
+
+        self.pendulum_panel.write_root_pose_to_sim(
+            panel_state[:, :7], env_ids
+        )
+        self.pendulum_panel.write_root_velocity_to_sim(
+            torch.zeros((num_envs, 6), device=self.device), env_ids
+        )
+
+        # =================================
+        # ポールの配置
+        # 板の中心から0.5m上
+        # =================================
+        pole_pos = panel_pos.clone()
+        pole_pos[:, 2] += 0.5
+
+        pole_state = self.pendulum_pole.data.default_root_state[env_ids].clone()
+        pole_state[:, :3] = pole_pos + self.scene.env_origins[env_ids]
+        pole_state[:, 3:7] = torch.tensor(
+            [1.0, 0.0, 0.0, 0.0], device=self.device
+        )
+
+        self.pendulum_pole.write_root_pose_to_sim(
+            pole_state[:, :7], env_ids
+        )
+        self.pendulum_pole.write_root_velocity_to_sim(
+            torch.zeros((num_envs, 6), device=self.device), env_ids
+        )
+
+        # =================================
+        # USD上の位置も更新
+        # =================================
+        for i, env_id in enumerate(env_ids.tolist()):
+            panel_path = f"/World/envs/env_{env_id}/PendulumPanel"
+            pole_path = f"/World/envs/env_{env_id}/PendulumPole"
+
+            self._set_usd_prim_translation(
+                panel_path, panel_pos[i].tolist()
+            )
+            self._set_usd_prim_translation(
+                pole_path, pole_pos[i].tolist()
+            )
+
+        print("Panel target:", panel_state[:, :3])
+        print("Pole target:", pole_state[:, :3])
+
+    def _set_usd_prim_translation(self, prim_path, position):
+        stage = omni.usd.get_context().get_stage()
+        prim = stage.GetPrimAtPath(prim_path)
+
+        xformable = UsdGeom.Xformable(prim)
+
+        # 既存のTranslate Opを探す
+        translate_op = None
+        for op in xformable.GetOrderedXformOps():
+            if op.GetOpType() == UsdGeom.XformOp.TypeTranslate:
+                translate_op = op
+                break
+
+        # なければ追加
+        if translate_op is None:
+            translate_op = xformable.AddTranslateOp()
+
+        translate_op.Set(
+            Gf.Vec3d(
+                float(position[0]),
+                float(position[1]),
+                float(position[2]),
+            )
+        )
 
     def _setup_scene(self):
         self.robot = Articulation(self.cfg.robot)
@@ -206,6 +314,7 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             self.scene.rigid_objects["pendulum_panel"] = self.pendulum_panel
             self.pendulum_pole = RigidObject(self.cfg.pendulum_pole)
             self.scene.rigid_objects["pendulum_pole"] = self.pendulum_pole
+            self._pendulum_joints_created = False
         spawn_ground_plane(
             prim_path="/World/ground",
             cfg=GroundPlaneCfg(
@@ -217,8 +326,6 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             ),
         )
         self.scene.clone_environments(copy_from_source=False)
-        if self.obstacle_stage == 10:
-            self._create_pendulum_joints()
         if self.device == "cpu":
             self.scene.filter_collisions(global_prim_paths=["/World/ground"])
         self.scene.articulations["robot"] = self.robot
@@ -248,12 +355,12 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             torch.cos(self.target_yaw + self.target_omega * dt),
         )
         #semseg各クラスがID割り当てられたときに、pushableのIDを探す
-        if self.pushable_color is None:
-            semantic_info = self.camera_humanoid.data.info[0]["semantic_segmentation"]["idToLabels"]
-            self.pushable_color = next(
-                ast.literal_eval(k) for k, v in semantic_info.items()
-                if v.get("class") == "pushable"
-            )
+        # if self.pushable_color is None:
+        #     semantic_info = self.camera_humanoid.data.info[0]["semantic_segmentation"]["idToLabels"]
+        #     self.pushable_color = next(
+        #         ast.literal_eval(k) for k, v in semantic_info.items()
+        #         if v.get("class") == "pushable"
+        #     )
 
     def _get_observations(self):
         self._update_humanoid_heightmap()
@@ -503,6 +610,16 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
                 obstacle_state = obstacle.data.default_root_state[env_ids].clone()
                 obstacle_state[:, :3] = pos + self.scene.env_origins[env_ids]
                 obstacle.write_root_pose_to_sim(obstacle_state[:, :7], env_ids)
+            # 振り子板の配置位置（板の中心）
+            pendulum_pos = torch.zeros((num_envs, 3), device=self.device)
+            pendulum_pos[:, 0] = 2.75
+            pendulum_pos[:, 1] = 1.4
+            pendulum_pos[:, 2] = 1.5
+            self._reset_pendulum(env_ids, pendulum_pos)
+            # 初回だけJointを作成
+            if not self._pendulum_joints_created:
+                self._create_pendulum_joints()
+                self._pendulum_joints_created = True
             for wall, y in [(self.obstacle_wallr, -2.0), (self.obstacle_walll, 2.0)]:
                 wall_state = wall.data.default_root_state[env_ids].clone()
                 wall_state[:, :3] = torch.tensor([3.0, y, 1.0], device=self.device) + self.scene.env_origins[env_ids]

@@ -110,8 +110,8 @@ def define_sensor() -> Camera:
     camera_cfg = CameraCfg(
         prim_path="/World/Objects/CameraTracker/CameraSensor",  # ← ワイルドカ
         update_period=0,
-        height=128,
-        width=128,
+        height=640,
+        width=640,
         data_types=[
             "rgb",
             "distance_to_image_plane",
@@ -148,37 +148,65 @@ def design_scene() -> dict:
     # Create a dictionary for the scene entities
     scene_entities = {}
 
-    # Xform to hold objects
-    sim_utils.create_prim("/World/Objects", "Xform")
-    # Random objects
-    for i in range(8):
-        # sample random position
-        position = np.random.rand(3) - np.asarray([0.05, 0.05, -1.0])
-        position *= np.asarray([1.5, 1.5, 0.5])
-        # sample random color
-        color = (random.random(), random.random(), random.random())
-        # choose random prim type
-        prim_type = random.choice(["Cube", "Cone", "Cylinder"])
-        common_properties = {
-            "rigid_props": sim_utils.RigidBodyPropertiesCfg(),
-            "mass_props": sim_utils.MassPropertiesCfg(mass=5.0),
-            "collision_props": sim_utils.CollisionPropertiesCfg(),
-            "visual_material": sim_utils.PreviewSurfaceCfg(diffuse_color=color, metallic=0.5),
-            "semantic_tags": [("class", prim_type)],
-        }
-        if prim_type == "Cube":
-            shape_cfg = sim_utils.CuboidCfg(size=(0.25, 0.25, 0.25), **common_properties)
-        elif prim_type == "Cone":
-            shape_cfg = sim_utils.ConeCfg(radius=0.1, height=0.25, **common_properties)
-        elif prim_type == "Cylinder":
-            shape_cfg = sim_utils.CylinderCfg(radius=0.25, height=0.25, **common_properties)
-        # Rigid Object
-        obj_cfg = RigidObjectCfg(
-            prim_path=f"/World/Objects/Obj_{i:02d}",
-            spawn=shape_cfg,
-            init_state=RigidObjectCfg.InitialStateCfg(pos=position),
-        )
-        scene_entities[f"rigid_object{i}"] = RigidObject(cfg=obj_cfg)
+    # # Xform to hold objects
+    # sim_utils.create_prim("/World/Objects", "Xform")
+    # # Random objects
+    # for i in range(8):
+    #     # sample random position
+    #     position = np.random.rand(3) - np.asarray([0.05, 0.05, -1.0])
+    #     position *= np.asarray([1.5, 1.5, 0.5])
+    #     # sample random color
+    #     color = (random.random(), random.random(), random.random())
+    #     # choose random prim type
+    #     prim_type = random.choice(["Cube", "Cone", "Cylinder"])
+    #     common_properties = {
+    #         "rigid_props": sim_utils.RigidBodyPropertiesCfg(),
+    #         "mass_props": sim_utils.MassPropertiesCfg(mass=5.0),
+    #         "collision_props": sim_utils.CollisionPropertiesCfg(),
+    #         "visual_material": sim_utils.PreviewSurfaceCfg(diffuse_color=color, metallic=0.5),
+    #         "semantic_tags": [("class", prim_type)],
+    #     }
+    #     if prim_type == "Cube":
+    #         shape_cfg = sim_utils.CuboidCfg(size=(0.25, 0.25, 0.25), **common_properties)
+    #     elif prim_type == "Cone":
+    #         shape_cfg = sim_utils.ConeCfg(radius=0.1, height=0.25, **common_properties)
+    #     elif prim_type == "Cylinder":
+    #         shape_cfg = sim_utils.CylinderCfg(radius=0.25, height=0.25, **common_properties)
+    #     # Rigid Object
+    #     obj_cfg = RigidObjectCfg(
+    #         prim_path=f"/World/Objects/Obj_{i:02d}",
+    #         spawn=shape_cfg,
+    #         init_state=RigidObjectCfg.InitialStateCfg(pos=position),
+    #     )
+    #     scene_entities[f"rigid_object{i}"] = RigidObject(cfg=obj_cfg)
+
+
+    # Blue rectangular object
+    position = np.asarray([1.0, 0.0, 1.0])
+
+    common_properties = {
+        "rigid_props": sim_utils.RigidBodyPropertiesCfg(),
+        "mass_props": sim_utils.MassPropertiesCfg(mass=5.0),
+        "collision_props": sim_utils.CollisionPropertiesCfg(),
+        "visual_material": sim_utils.PreviewSurfaceCfg(
+            diffuse_color=(0.0, 0.0, 1.0),
+            metallic=0.0,
+        ),
+        "semantic_tags": [("class", "Cube")],
+    }
+
+    shape_cfg = sim_utils.CuboidCfg(
+        size=(0.4, 0.25, 0.5),
+        **common_properties,
+    )
+
+    obj_cfg = RigidObjectCfg(
+        prim_path="/World/Objects/Obj_00",
+        spawn=shape_cfg,
+        init_state=RigidObjectCfg.InitialStateCfg(pos=position),
+    )
+
+    scene_entities["rigid_object0"] = RigidObject(cfg=obj_cfg)
 
 # # --- 【修正】単なるXformではなく、物理オブジェクト（RigidObject）として親を作る ---
 #     cam_init_pos = [2.5, 2.5, 2.5]
@@ -377,6 +405,10 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
     semantic_window = ui.Window("Semantic", width=600, height=600)
     with semantic_window.frame:
         semantic_widget = ui.Image()
+    # RGB Window
+    rgb_window = ui.Window("RGB Camera", width=600, height=600)
+    with rgb_window.frame:
+        rgb_widget = ui.Image()
 
     camera: Camera = scene_entities["camera"]
 
@@ -614,10 +646,14 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
         #region
         semantic_info = camera.data.info[0]["semantic_segmentation"]["idToLabels"]
         # semantic labelからIDを取得
+        # CylinderのIDを検索（存在しなければNone）
         cylinder_id = next(
-            int(k)
-            for k, v in semantic_info.items()
-            if v.get("class") == "cylinder"
+            (
+                int(k)
+                for k, v in semantic_info.items()
+                if v.get("class") == "cylinder"
+            ),
+            None
         )
         print("cylinder_id =", cylinder_id)
         colors = {
@@ -721,7 +757,20 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
         # ============================================================
         # ⑮ RGB PNG保存
         # ============================================================
-        Image.fromarray(rgb).save("/tmp/latest_rgb.png")
+        print(
+            "RGB:",
+            "shape =", rgb.shape,
+            "dtype =", rgb.dtype,
+            "min =", rgb.min(),
+            "max =", rgb.max()
+        )
+        if rgb.dtype != np.uint8:
+            if rgb.max() <= 1.0:
+                rgb = rgb * 255.0
+            rgb = np.clip(rgb, 0, 255).astype(np.uint8)
+        # RGBAならRGBの3チャンネルにする
+        if rgb.shape[-1] == 4:
+            rgb = rgb[:, :, :3]
         t15 = time.perf_counter()
 
         # ============================================================
@@ -741,6 +790,13 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
         with open(texture_path, "wb") as f:
             f.write(texture)
         image_widget.source_url = texture_path
+        omni.kit.app.get_app().update()
+        # RGB
+        rgb_path = f"/tmp/rgb_camera_{count}.png"
+        Image.fromarray(rgb).save(rgb_path)
+        rgb_widget.source_url = rgb_path
+        # GUI表示
+        rgb_widget.source_url = rgb_path
         omni.kit.app.get_app().update()
         t17 = time.perf_counter()
         # endregion
