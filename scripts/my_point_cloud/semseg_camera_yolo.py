@@ -101,6 +101,7 @@ import time
 import torch.nn.functional as F
 import torch
 from isaaclab.utils.math import matrix_from_quat
+import cv2
 
 def define_sensor() -> Camera:
     """Defines the camera sensor to add to the scene."""
@@ -398,6 +399,7 @@ class KeyboardController:
         return False
 
 def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
+    debug_rgb_saved = False
     # HeightMap & Semantic windows
     height_window = ui.Window("Height Map", width=600, height=600)
     with height_window.frame:
@@ -409,8 +411,10 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
 
     camera: Camera = scene_entities["camera"]
     # YOLO-segモデル
-    yolo_model = YOLO("yolo11n-seg.pt")
-    yolo_device = 0 if torch.cuda.is_available() else "cpu"
+    yolo_model = YOLO(
+        "/home/matsuno/matsuno/yolo-seg/runs/segment/runs/segment/blue_block_seg/weights/best.pt"
+    )
+    yolo_device = 0
 
     output_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "output", "camera")
     rep_writer = rep.BasicWriter(
@@ -619,63 +623,92 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
         # ============================================================
         rgb = camera.data.output["rgb"][0].cpu().numpy()
         rgb = rgb[..., :3].astype(np.uint8)
+
+        # RGB → BGR に変換
+        rgb_bgr = cv2.cvtColor(
+            rgb,
+            cv2.COLOR_RGB2BGR,
+        )
+
         # YOLO-seg推論
         result = yolo_model.predict(
-            source=rgb,
+            source=rgb_bgr,
             device=yolo_device,
             imgsz=640,
             conf=0.25,
             verbose=False,
         )[0]
+
+        print("[DEBUG] 検出数:", len(result.boxes))
+
+        if len(result.boxes) > 0:
+            print("[DEBUG] 信頼度:", result.boxes.conf.tolist())
+            print("[DEBUG] クラス:", result.boxes.cls.tolist())
         # ============================================================
         # ⑧ YOLOマスク取得
         # ============================================================
         img_H, img_W = depth.shape
-        # 全画素のクラスID（0は背景）
+
         yolo_labels = torch.zeros(
             (img_H, img_W),
             dtype=torch.long,
             device=depth.device,
         )
+
+        class_ids = []
+
         if result.masks is not None:
             masks = result.masks.data.to(depth.device)
-            # Depth画像と同じ解像度にする
+
             masks = F.interpolate(
                 masks.unsqueeze(1).float(),
                 size=(img_H, img_W),
                 mode="nearest",
             ).squeeze(1) > 0.5
+
             class_ids = result.boxes.cls.int().tolist()
+
             for i, class_id in enumerate(class_ids):
-                yolo_labels[masks[i]] = class_id + 1
+                if class_id == 0:
+                    yolo_labels[masks[i]] = 1
+
+
         # ============================================================
         # ⑨ YOLO-segカラー画像生成
         # ============================================================
         yolo_labels_np = yolo_labels.cpu().numpy()
-        yolo_rgb = np.zeros((img_H, img_W, 3), dtype=np.uint8)
-        # クラスごとに色を割り当てる
-        for class_id in np.unique(yolo_labels_np):
-            if class_id == 0:
-                continue
-            color = plt.get_cmap("tab20")(
-                (class_id - 1) % 20
-            )[:3]
-            yolo_rgb[yolo_labels_np == class_id] = (
-                np.array(color) * 255
-            ).astype(np.uint8)
-        # NumPy配列からPIL画像に変換、画像に文字を描画できるように
+
+        yolo_rgb = np.zeros(
+            (img_H, img_W, 3),
+            dtype=np.uint8,
+        )
+
+        # blue_blockを緑色で表示
+        yolo_rgb[yolo_labels_np == 1] = (0, 255, 0)
+
         semantic_pil = Image.fromarray(yolo_rgb)
-        # クラス名を表示
+
         draw = ImageDraw.Draw(semantic_pil)
-        for i, class_id in enumerate(class_ids if result.masks is not None else []):
-            mask_np = masks[i].cpu().numpy()
-            ys, xs = np.where(mask_np)
-            if len(xs) == 0:
-                continue
-            cx = int(xs.mean())
-            cy = int(ys.mean())
-            class_name = result.names[class_id]
-            draw.text((cx, cy), class_name, fill=(255, 255, 255))
+
+        if result.masks is not None:
+            for i, class_id in enumerate(class_ids):
+                if class_id != 0:
+                    continue
+
+                mask_np = masks[i].cpu().numpy()
+                ys, xs = np.where(mask_np)
+
+                if len(xs) == 0:
+                    continue
+
+                cx = int(xs.mean())
+                cy = int(ys.mean())
+
+                draw.text(
+                    (cx, cy),
+                    "blue_block",
+                    fill=(255, 255, 255),
+                )
         # # ============================================================
         # # ⑩ HeightMap生成
         # # ============================================================
