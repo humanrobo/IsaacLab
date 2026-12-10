@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import cv2
 import gymnasium as gym
 import numpy as np
 import torch
@@ -21,13 +22,16 @@ from tqdm import tqdm
 from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
 from isaaclab.markers.config import FRAME_MARKER_CFG, CUBOID_MARKER_CFG, SPHERE_MARKER_CFG # 必要に応じて
 from isaaclab.sensors import Camera
-from PIL import Image
 from .heightmap_generator import HeightMapGenerator
 from isaaclab.sensors.ray_caster import MultiMeshRayCaster
 from .ray_heightmap_generator import RayHeightmapGenerator
 from pxr import Gf, UsdGeom, UsdPhysics
 import ast
 from isaaclab.sim import UsdFileCfg
+from ultralytics import YOLO
+from PIL import Image as PILImage
+import omni.ui as ui
+import omni.kit.app
 
 class UnicycleEnv(DirectRLEnv):
     cfg: UnicycleEnvCfg
@@ -53,7 +57,7 @@ class UnicycleEnv(DirectRLEnv):
         self.action_scale_lin = 1.0   # 最大線速度 [m/s]
         self.action_scale_ang = 2.0   # 最大角速度 [rad/s]
         # ランダム移動外乱
-        self.use_disturbance = True  # 外乱のON/OFF
+        self.use_disturbance = False  # 外乱のON/OFF
         self.disturbance_x = torch.zeros(self.num_envs, device=self.device)
         self.disturbance_y = torch.zeros(self.num_envs, device=self.device)
         self.disturbance_omega = torch.zeros(self.num_envs, device=self.device)
@@ -62,7 +66,7 @@ class UnicycleEnv(DirectRLEnv):
         self.disturbance_max_xy = 0.2       # m/s
         self.disturbance_max_omega = 0.2    # rad/s
         # アクションノイズ
-        self.use_action_noise = True  # アクションノイズのON/OFF
+        self.use_action_noise = False  # アクションノイズのON/OFF
         self.action_noise_interval = 10
         self.action_noise_probability = 0.3
         self.action_noise_std = torch.tensor(
@@ -176,6 +180,23 @@ class UnicycleEnv(DirectRLEnv):
         # セマセグ用
         # ==========================================
         self.pushable_color = None
+        self.yolo_model = YOLO(
+            "/home/matsuno/matsuno/yolo-seg/runs/segment/runs/segment/blue_block_seg/weights/best.pt"
+        )
+        # YOLO-seg画像表示用
+        self._yolo_window = ui.Window(
+            "YOLO-seg Detection",
+            width=300,
+            height=300,
+        )
+        with self._yolo_window.frame:
+            with ui.VStack():
+                self._yolo_image = ui.Image(
+                    "/tmp/yolo_semseg.png",
+                    width=256,
+                    height=256,
+                )
+        self._yolo_image_count = 0
         # ==========================================
         # ヒートマップ作成
         # ==========================================
@@ -366,12 +387,12 @@ class UnicycleEnv(DirectRLEnv):
                     1.0,
                 )
         #semseg各クラスがID割り当てられたときに、pushableのIDを探す
-        if self.pushable_color is None:
-            semantic_info = self.camera.data.info[0]["semantic_segmentation"]["idToLabels"]
-            self.pushable_color = next(
-                ast.literal_eval(k) for k, v in semantic_info.items()
-                if v.get("class") == "pushable"
-            )
+        # if self.pushable_color is None:
+        #     semantic_info = self.camera.data.info[0]["semantic_segmentation"]["idToLabels"]
+        #     self.pushable_color = next(
+        #         ast.literal_eval(k) for k, v in semantic_info.items()
+        #         if v.get("class") == "pushable"
+        #     )
 
     def _apply_action(self):
         # ユニサイクルモデルへの速度指令（Velocities）を直接適用
@@ -483,17 +504,89 @@ class UnicycleEnv(DirectRLEnv):
         local_lin_vel = quat_apply_inverse(yaw_quat(root_rot_w), root_lin_vel_w)
         local_ang_vel = quat_apply_inverse(yaw_quat(root_rot_w), root_ang_vel_w)
         #ヒートマップ作成
-        semantic = self.camera.data.output["semantic_segmentation"]
+        # 内部データ参照版
+        # semantic = self.camera.data.output["semantic_segmentation"]
+        # depth = self.camera.data.output["distance_to_image_plane"]
+        # height_map = self.heightmap_generator.generate_from_depth(
+        #     depth,
+        #     self.camera,
+        #     root_pos_w,
+        #     robot_yaw,
+        #     root_pos_w[:, 2],
+        #     semantic,
+        #     self.pushable_color,
+        # )
+        # yolo版
+        # ============================================================
+        # YOLO-segによる障害物検出
+        # ============================================================
+        # ① RGB画像取得
+        rgb = self.camera.data.output["rgb"]
+        rgb_np = rgb[..., :3].detach().cpu().numpy()
+        # float画像の場合はuint8に変換
+        if rgb_np.dtype != np.uint8:
+            if rgb_np.max() <= 1.0:
+                rgb_np = rgb_np * 255.0
+            rgb_np = np.clip(rgb_np, 0, 255).astype(np.uint8)
+        # ② RGB → BGR
+        rgb_bgr = [
+            cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+            for img in rgb_np
+        ]
+        # ③ YOLO-seg推論
+        results = self.yolo_model.predict(
+            source=rgb_bgr,
+            device=0,
+            imgsz=640,
+            conf=0.25,
+            verbose=False,
+        )
         depth = self.camera.data.output["distance_to_image_plane"]
+        # (N, H, W, 1) → (N, H, W)
+        if depth.ndim == 4 and depth.shape[-1] == 1:
+            depth = depth.squeeze(-1)
+        N, H, W = depth.shape
+        # ⑤ blue_blockのマスク生成
+        yolo_mask = torch.zeros(
+            (N, H, W),
+            dtype=torch.bool,
+            device=depth.device,
+        )
+        for env_id, result in enumerate(results):
+            if result.masks is None:
+                continue
+            masks = result.masks.data.to(depth.device)
+            masks = F.interpolate(
+                masks.unsqueeze(1).float(),
+                size=(H, W),
+                mode="nearest",
+            ).squeeze(1) > 0.5
+            class_ids = result.boxes.cls.int().tolist()
+            for i, class_id in enumerate(class_ids):
+                if class_id == 0:  # blue_block
+                    yolo_mask[env_id] |= masks[i]
+        # ============================================================
+        # YOLO-seg検出結果のGUI表示（env_0）
+        # ============================================================
+        mask_np = yolo_mask[0].detach().cpu().numpy()
+        yolo_rgb = np.zeros((H, W, 3), dtype=np.uint8)
+        yolo_rgb[mask_np] = (0, 255, 0)
+        self._yolo_image_count += 1
+        if self._yolo_image_count % 5 == 0:
+            semantic_path = "/tmp/yolo_semseg.png"
+            PILImage.fromarray(yolo_rgb).save(semantic_path)
+            self._yolo_image.source_url = semantic_path
+            omni.kit.app.get_app().update()
+        # ⑥ 高さマップ生成
         height_map = self.heightmap_generator.generate_from_depth(
             depth,
             self.camera,
             root_pos_w,
             robot_yaw,
             root_pos_w[:, 2],
-            semantic,
-            self.pushable_color,
+            yolo_mask,
         )
+
         self.current_heightmap = height_map
         height_map = height_map.unsqueeze(1)  # (N, 1, 80, 80) そのままconv2dへ
 
@@ -960,7 +1053,7 @@ class UnicycleEnv(DirectRLEnv):
         stopped_too_long = self.stop_count >= self.stop_threshold
         no_progress_done = self.no_progress_count >= self.no_progress_threshold
         stop_completed = no_progress_done & (torch.abs(self.actions[:, 0]) < 0.05)
-        terminated = died | stopped_too_long | stop_completed | self.safe_stop_done
+        terminated = died #| stopped_too_long | stop_completed | self.safe_stop_done
         # 終了条件無効
         # terminated = torch.zeros_like(time_out)
         # ==========================================

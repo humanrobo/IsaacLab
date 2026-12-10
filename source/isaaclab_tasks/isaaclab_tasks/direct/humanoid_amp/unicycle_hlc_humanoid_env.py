@@ -1,6 +1,7 @@
 from __future__ import annotations
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from isaaclab.assets import Articulation, RigidObject
 from isaaclab.sensors import Camera
 from isaaclab.sim import GroundPlaneCfg
@@ -24,6 +25,10 @@ import csv
 import omni.usd
 from pxr import Gf, Sdf, UsdGeom, UsdPhysics, Usd
 import copy
+import cv2
+from ultralytics import YOLO
+import omni.ui as ui
+from PIL import Image
 
 class LLCPolicy(nn.Module):
     def __init__(self):
@@ -80,7 +85,7 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
         # front_marker_cfg.markers["sphere"].scale = (0.15, 0.15, 0.15)
         # front_marker_cfg.markers["sphere"].visual_material.diffuse_color = (1.0, 0.0, 0.0)
         # self.front_marker = VisualizationMarkers(front_marker_cfg)        
-        self._heightmap_generator_humanoid = HeightMapGenerator(resolution=0.05, map_size=3.2, device=self.device, gui_enabled=False, num_envs=self.num_envs,)
+        self._heightmap_generator_humanoid = HeightMapGenerator(resolution=0.05, map_size=3.2, device=self.device, gui_enabled=True, num_envs=self.num_envs,)
         # self._heightmap_generator = HeightMapGenerator(resolution=0.05, map_size=3.2, device=self.device, gui_enabled=False)
         # LLCポリシーのロード
         self._llc_policy_path = (
@@ -130,6 +135,23 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             "root_vy",
             "velocity_yaw",
         ])
+        # yoloモデルロード
+        self.yolo_model = YOLO(
+            "/home/matsuno/matsuno/yolo-seg/runs/segment/runs/segment/blue_block_seg/weights/best.pt"
+        )
+        # YOLO-seg表示用GUI
+        self._yolo_window = ui.Window(
+            "YOLO Segmentation",
+            width=660,
+            height=680,
+        )
+        with self._yolo_window.frame:
+            with ui.VStack():
+                self._yolo_image = ui.Image(
+                    "",
+                    width=640,
+                    height=640,
+                )
 
     def _create_pendulum_joints(self):
         stage = omni.usd.get_context().get_stage()
@@ -302,14 +324,14 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
         if self.obstacle_stage in [8, 9, 10, 11]:
             self.obstacle_pushable1 = RigidObject(self.cfg.obstacle_pushable1)
             self.scene.rigid_objects["obstacle_pushable1"] = self.obstacle_pushable1
-        if self.obstacle_stage in [11]:
+        if self.obstacle_stage in [10,11]:
             self.obstacle_pushable2 = RigidObject(self.cfg.obstacle_pushable2)
             self.scene.rigid_objects["obstacle_pushable2"] = self.obstacle_pushable2
         if self.obstacle_stage in [10, 11]:
             self.obstacle_pushable3 = RigidObject(self.cfg.obstacle_pushable3)
             self.scene.rigid_objects["obstacle_pushable3"] = self.obstacle_pushable3
         # 振り子板
-        if self.obstacle_stage == 10:
+        if self.obstacle_stage == 11:
             self.pendulum_panel = RigidObject(self.cfg.pendulum_panel)
             self.scene.rigid_objects["pendulum_panel"] = self.pendulum_panel
             self.pendulum_pole = RigidObject(self.cfg.pendulum_pole)
@@ -511,7 +533,8 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             ang_vel_w,
             key_pos_w,
         )
-
+        # self.target_v[0] = 0.0
+        # self.target_omega[0] = 0.0
         velocity_error = self.target_v - local_lin_vel[:, 0]
         omega_error = self.target_omega - local_ang_vel[:, 2]
 
@@ -537,17 +560,81 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
         humanoid_pos_w = self.robot.data.root_pos_w
         humanoid_quat_w = self.robot.data.root_quat_w
         _, _, humanoid_yaw = euler_xyz_from_quat(humanoid_quat_w)
+
+        # ① Depth画像取得
         depth = self.camera_humanoid.data.output["distance_to_image_plane"]
-        semantic = self.camera_humanoid.data.output["semantic_segmentation"]
+        # ② RGB画像取得・YOLO入力画像の保存
+        rgb = self.camera_humanoid.data.output["rgb"]
+        rgb_np = rgb[..., :3].cpu().numpy().astype(np.uint8)
+        # RGB → BGR
+        rgb_bgr = [
+            cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+            for img in rgb_np
+        ]
+        # 30回に1回、YOLO入力画像を保存
+        if not hasattr(self, "_yolo_debug_count"):
+            self._yolo_debug_count = 0
+        if self._yolo_debug_count % 30 == 0:
+            save_path = "/tmp/yolo_input.png"
+            Image.fromarray(rgb_np[0]).save(save_path)
+            print(
+                f"[YOLO DEBUG] 入力画像を保存: {save_path}, "
+                f"shape={rgb_np[0].shape}, "
+                f"min={rgb_np[0].min()}, "
+                f"max={rgb_np[0].max()}"
+            )
+        self._yolo_debug_count += 1
+        # ③ YOLO-seg推論
+        results = self.yolo_model.predict(
+            source=rgb_bgr,
+            device=0,
+            imgsz=640,
+            conf=0.10,  # まずは検出しやすくする
+            verbose=False,
+        )
+        # ④ YOLOマスク生成
+        N = depth.shape[0]
+        H, W = depth.shape[1:3]
+        yolo_mask = torch.zeros(
+            (N, H, W),
+            dtype=torch.bool,
+            device=depth.device,
+        )
+        for env_id, result in enumerate(results):
+            if result.masks is None:
+                continue
+            masks = result.masks.data.to(depth.device)
+            masks = F.interpolate(
+                masks.unsqueeze(1).float(),
+                size=(H, W),
+                mode="nearest",
+            ).squeeze(1) > 0.5
+            class_ids = result.boxes.cls.int().tolist()
+            for i, class_id in enumerate(class_ids):
+                if class_id == 0:  # blue_block
+                    yolo_mask[env_id] |= masks[i]
+        # ============================================================
+        # YOLO-seg画像生成・GUI表示
+        # ============================================================
+        mask_np = yolo_mask[0].cpu().numpy()
+        yolo_rgb = np.zeros((H, W, 3), dtype=np.uint8)
+        yolo_rgb[mask_np] = (0, 255, 0)
+        if self.log_step % 5 == 0:
+            semantic_path = "/tmp/yolo_semseg.png"
+            Image.fromarray(yolo_rgb).save(semantic_path)
+            self._yolo_image.source_url = semantic_path
+            omni.kit.app.get_app().update()
+        # omni.kit.app.get_app().update()
+        # ⑤ 高さマップ生成
         height_map = self._heightmap_generator_humanoid.generate_from_depth(
             depth,
             self.camera_humanoid,
             humanoid_pos_w,
             humanoid_yaw,
-            1.4,  # カメラのワールドZ座標
-            semantic,
-            self.pushable_color,
+            1.4,
+            yolo_mask,
         )
+
         self.humanoid_heightmap = height_map
 
     def _get_dones(self) -> tuple[torch.Tensor, torch.Tensor]:
@@ -598,10 +685,11 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
             obstacles = [
                 self.obstacle_pushable1,
                 self.obstacle1,
+                self.obstacle_pushable2,
                 self.obstacle2,
                 self.obstacle_pushable3,
             ]
-            ys = [-1.4, -0.7, 0.7, 1.4]
+            ys = [-1.4, -0.7, 0.0, 0.7, 1.4]
             for obstacle, y in zip(obstacles, ys):
                 pos = torch.zeros((num_envs, 3), device=self.device)
                 pos[:, 0] = 3.0
@@ -610,16 +698,16 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
                 obstacle_state = obstacle.data.default_root_state[env_ids].clone()
                 obstacle_state[:, :3] = pos + self.scene.env_origins[env_ids]
                 obstacle.write_root_pose_to_sim(obstacle_state[:, :7], env_ids)
-            # 振り子板の配置位置（板の中心）
-            pendulum_pos = torch.zeros((num_envs, 3), device=self.device)
-            pendulum_pos[:, 0] = 2.75
-            pendulum_pos[:, 1] = 1.4
-            pendulum_pos[:, 2] = 1.5
-            self._reset_pendulum(env_ids, pendulum_pos)
-            # 初回だけJointを作成
-            if not self._pendulum_joints_created:
-                self._create_pendulum_joints()
-                self._pendulum_joints_created = True
+            # # 振り子板の配置位置（板の中心）
+            # pendulum_pos = torch.zeros((num_envs, 3), device=self.device)
+            # pendulum_pos[:, 0] = 2.75
+            # pendulum_pos[:, 1] = 1.4
+            # pendulum_pos[:, 2] = 1.5
+            # self._reset_pendulum(env_ids, pendulum_pos)
+            # # 初回だけJointを作成
+            # if not self._pendulum_joints_created:
+            #     self._create_pendulum_joints()
+                # self._pendulum_joints_created = True
             for wall, y in [(self.obstacle_wallr, -2.0), (self.obstacle_walll, 2.0)]:
                 wall_state = wall.data.default_root_state[env_ids].clone()
                 wall_state[:, :3] = torch.tensor([3.0, y, 1.0], device=self.device) + self.scene.env_origins[env_ids]

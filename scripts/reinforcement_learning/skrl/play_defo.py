@@ -245,69 +245,98 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, expe
     states = env.state()
     timestep = 0
 
-    # while simulation_app.is_running():
-    #     start_time = time.time()
-    #     with torch.inference_mode():
-    #         if args_cli.manual:
-    #             v = 0.0
-    #             omega = 0.0
-
-    #             if carb.input.KeyboardInput.W in pressed_keys:
-    #                 v += 1.0
-    #             if carb.input.KeyboardInput.S in pressed_keys:
-    #                 v -= 1.0
-    #             if carb.input.KeyboardInput.A in pressed_keys:
-    #                 omega += 1.0
-    #             if carb.input.KeyboardInput.D in pressed_keys:
-    #                 omega -= 1.0
-
-    #             actions = torch.zeros((env.num_envs, 2), device=env.device)
-    #             actions[:, 0] = v
-    #             actions[:, 1] = omega
-    #         else:
-    #             outputs = runner.agent.act(obs, states, timestep=0, timesteps=0)
-    #             if hasattr(env, "possible_agents"):
-    #                 actions = {a: outputs[-1][a].get("mean_actions", outputs[0][a]) for a in env.possible_agents}
-    #             else:
-    #                 actions = outputs[-1].get("mean_actions", outputs[0])
-
     while simulation_app.is_running():
         start_time = time.time()
         with torch.inference_mode():
+            if args_cli.manual:
+                # print("[DEBUG] manual =", args_cli.manual)
+                v = 0.0
+                omega = 0.0
+
+                if carb.input.KeyboardInput.W in pressed_keys:
+                    v += 1.0
+                if carb.input.KeyboardInput.S in pressed_keys:
+                    v -= 1.0
+                if carb.input.KeyboardInput.A in pressed_keys:
+                    omega += 1.0
+                if carb.input.KeyboardInput.D in pressed_keys:
+                    omega -= 1.0
+
+                actions = torch.zeros((env.num_envs, 2), device=env.device)
+                actions[:, 0] = v
+                actions[:, 1] = omega
+            else:
+                outputs = runner.agent.act(obs, states, timestep=0, timesteps=0)
+                if hasattr(env, "possible_agents"):
+                    actions = {a: outputs[-1][a].get("mean_actions", outputs[0][a]) for a in env.possible_agents}
+                else:
+                    actions = outputs[-1].get("mean_actions", outputs[0])
+
+    # while simulation_app.is_running():
+    #     start_time = time.time()
+    #     with torch.inference_mode():
             # 5体のロボットにそれぞれ異なる目標角速度を設定する
             # target_omegas = torch.tensor(
             #     [-1.0, -0.5, 0.0, 0.5, 1.0],
             #     device=env.unwrapped.device,
             # )
             # env.unwrapped.target_omega[:5] = target_omegas
-            if args_cli.manual:
-                if carb.input.KeyboardInput.W in pressed_keys:
-                    env.unwrapped.target_v[:] += 0.01
-                if carb.input.KeyboardInput.S in pressed_keys:
-                    env.unwrapped.target_v[:] -= 0.01
-                if carb.input.KeyboardInput.A in pressed_keys:
-                    env.unwrapped.target_omega[:] += 0.02
-                if carb.input.KeyboardInput.D in pressed_keys:
-                    env.unwrapped.target_omega[:] -= 0.02
-                if carb.input.KeyboardInput.SPACE in pressed_keys:
-                    env.unwrapped.target_v[:] = 0.0
-                    env.unwrapped.target_omega[:] = 0.0
+            # -----------------------
+            #  if args_cli.manual:
+            #     if carb.input.KeyboardInput.W in pressed_keys:
+            #         env.unwrapped.target_v[:] += 0.01
+            #     if carb.input.KeyboardInput.S in pressed_keys:
+            #         env.unwrapped.target_v[:] -= 0.01
+            #     if carb.input.KeyboardInput.A in pressed_keys:
+            #         env.unwrapped.target_omega[:] += 0.02
+            #     if carb.input.KeyboardInput.D in pressed_keys:
+            #         env.unwrapped.target_omega[:] -= 0.02
+            #     if carb.input.KeyboardInput.SPACE in pressed_keys:
+            #         env.unwrapped.target_v[:] = 0.0
+            #         env.unwrapped.target_omega[:] = 0.0
 
-                env.unwrapped.target_v.clamp_(0.0, 1.0)
-                env.unwrapped.target_omega.clamp_(-1.0, 1.0)
+            #     env.unwrapped.target_v.clamp_(0.0, 1.0)
+            #     env.unwrapped.target_omega.clamp_(-1.0, 1.0)
+            # -----------------------
+            # # 独立カメラ手動移動
+            # if args_cli.manual:
+            #     camera = env.unwrapped.camera_humanoid
+            #     # カメラのワールド座標を取得
+            #     cam_pos, cam_quat = camera._view.get_world_poses()
+            #     # 移動量
+            #     move = 0.03
+            #     # env_0のカメラだけ操作
+            #     if carb.input.KeyboardInput.W in pressed_keys:
+            #         cam_pos[0, 0] += move
+            #     if carb.input.KeyboardInput.S in pressed_keys:
+            #         cam_pos[0, 0] -= move
+            #     if carb.input.KeyboardInput.A in pressed_keys:
+            #         cam_pos[0, 1] += move
+            #     if carb.input.KeyboardInput.D in pressed_keys:
+            #         cam_pos[0, 1] -= move
+            #     if carb.input.KeyboardInput.Q in pressed_keys:
+            #         cam_pos[0, 2] += move
+            #     if carb.input.KeyboardInput.E in pressed_keys:
+            #         cam_pos[0, 2] -= move
+            #     # カメラ位置を更新
+            #     camera._view.set_world_poses(
+            #         positions=cam_pos,
+            #         orientations=cam_quat,
+            #     )
+            # # -----------------------
 
-            # manualでも学習済みポリシーでアクションを生成
-            outputs = runner.agent.act(
-                obs, states, timestep=0, timesteps=0
-            )
+            # # manualでも学習済みポリシーでアクションを生成
+            # outputs = runner.agent.act(
+            #     obs, states, timestep=0, timesteps=0
+            # )
 
-            if hasattr(env, "possible_agents"):
-                actions = {
-                    a: outputs[-1][a].get("mean_actions", outputs[0][a])
-                    for a in env.possible_agents
-                }
-            else:
-                actions = outputs[-1].get("mean_actions", outputs[0])
+            # if hasattr(env, "possible_agents"):
+            #     actions = {
+            #         a: outputs[-1][a].get("mean_actions", outputs[0][a])
+            #         for a in env.possible_agents
+            #     }
+            # else:
+            #     actions = outputs[-1].get("mean_actions", outputs[0])
 
             obs, _, _, _, _ = env.step(actions)
             #ゴール達成率確認用

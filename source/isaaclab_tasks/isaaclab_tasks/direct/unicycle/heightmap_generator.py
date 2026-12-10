@@ -324,15 +324,14 @@ class HeightMapGenerator:
     # ================================================================
     # Generateカメラで
     # ================================================================
-    def generate_from_depth(self, depth, camera, robot_pos, robot_yaw, camera_height, semantic=None, pushable_color=None):
+    def generate_from_depth(self, depth, camera, robot_pos, robot_yaw, camera_height, yolo_mask=None):
         N = depth.shape[0]
         device = depth.device
         depth = depth.squeeze(-1)
         scale = 2
         depth = depth[:, ::scale, ::scale]
-        if semantic is not None:
-            semantic = semantic.squeeze(-1)
-            semantic = semantic[:, ::scale, ::scale]
+        if yolo_mask is not None:
+            yolo_mask = yolo_mask[:, ::scale, ::scale]
         camera_positions, camera_quats_gl = camera._view.get_world_poses()
         camera_quats_ros = convert_camera_frame_orientation_convention(
             camera_quats_gl,
@@ -355,10 +354,8 @@ class HeightMapGenerator:
                 indexing="xy",
             )
             valid = torch.isfinite(d) & (d > 0.0) & (d < 10.0)
-            if semantic is not None and pushable_color is not None:
-                valid &= ~(semantic[env_id] == torch.tensor(
-                    pushable_color, device=device, dtype=semantic.dtype
-                )).all(dim=-1)
+            if yolo_mask is not None:
+                valid &= ~yolo_mask[env_id]
             z = torch.where(valid, d, torch.zeros_like(d))
             x = (u - cx) * z / fx
             y = (v - cy) * z / fy

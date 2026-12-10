@@ -191,14 +191,14 @@ def design_scene() -> dict:
         "mass_props": sim_utils.MassPropertiesCfg(mass=5.0),
         "collision_props": sim_utils.CollisionPropertiesCfg(),
         "visual_material": sim_utils.PreviewSurfaceCfg(
-            diffuse_color=(0.0, 0.0, 1.0),
+            diffuse_color=(0.5, 0.0, 0.5),
             metallic=0.0,
         ),
         "semantic_tags": [("class", "Cube")],
     }
 
     shape_cfg = sim_utils.CuboidCfg(
-        size=(0.4, 0.25, 0.5),
+        size=(0.5, 0.4, 2.0),
         **common_properties,
     )
 
