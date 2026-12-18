@@ -1,3 +1,4 @@
+import cv2
 import torch
 import torch.nn.functional as F
 import io
@@ -324,7 +325,7 @@ class HeightMapGenerator:
     # ================================================================
     # Generateカメラで
     # ================================================================
-    def generate_from_depth(self, depth, camera, robot_pos, robot_yaw, camera_height, yolo_mask=None):
+    def generate_from_depth_yolo(self, depth, camera, robot_pos, robot_yaw, camera_height, yolo_mask=None):
         N = depth.shape[0]
         device = depth.device
         depth = depth.squeeze(-1)
@@ -355,7 +356,176 @@ class HeightMapGenerator:
             )
             valid = torch.isfinite(d) & (d > 0.0) & (d < 10.0)
             if yolo_mask is not None:
-                valid &= ~yolo_mask[env_id]
+                # Tensor → NumPy
+                mask_np = yolo_mask[env_id].detach().cpu().numpy().astype(np.uint8)
+                # YOLOマスクの拡大補正
+                kernel = cv2.getStructuringElement(
+                    cv2.MORPH_ELLIPSE,
+                    (30, 30)
+                )
+                expanded_mask = cv2.dilate(
+                    mask_np,
+                    kernel,
+                    iterations=1
+                ).astype(bool)
+                # NumPy → Tensor
+                expanded_mask = torch.as_tensor(
+                    expanded_mask,
+                    device=valid.device,
+                    dtype=torch.bool
+                )
+                valid &= ~expanded_mask
+            z = torch.where(valid, d, torch.zeros_like(d))
+            x = (u - cx) * z / fx
+            y = (v - cy) * z / fy
+            points_cam = torch.stack([x, y, z], dim=-1)
+            R = matrix_from_quat(cam_quat)
+            points_world = (R @ points_cam.reshape(-1, 3).T).T + cam_pos
+            points_world = points_world.reshape(H, W, 3)
+            xmin = robot_pos[env_id, 0] - self.map_size / 2.0
+            ymin = robot_pos[env_id, 1] - self.map_size / 2.0
+            valid_mask = (
+                valid
+                & torch.isfinite(points_world).all(dim=-1)
+                & (points_world[..., 2] > -0.1)
+                & (points_world[..., 2] < 3.0)
+                & (points_world[..., 0] >= xmin)
+                & (points_world[..., 0] < xmin + self.map_size)
+                & (points_world[..., 1] >= ymin)
+                & (points_world[..., 1] < ymin + self.map_size)
+            )
+            points_world = points_world[valid_mask]
+            if points_world.numel() == 0:
+                height_map = torch.zeros(
+                    (self.map_H, self.map_W),
+                    device=device,
+                    dtype=torch.float32,
+                )
+            else:
+                height_map = self.create_height_map(
+                    points_world,
+                    xmin,
+                    ymin,
+                )
+                height_map = F.max_pool2d(
+                    height_map.unsqueeze(0).unsqueeze(0),
+                    kernel_size=3,
+                    stride=1,
+                    padding=1,
+                ).squeeze(0).squeeze(0)
+                height_map = F.conv2d(
+                    height_map.unsqueeze(0).unsqueeze(0),
+                    self.gaussian_kernel,
+                    padding=self.kernel_size // 2,
+                ).squeeze(0).squeeze(0)
+            height_maps.append(height_map)
+        height_maps = torch.stack(height_maps)
+        fov_deg = 30.0
+        ys, xs = torch.meshgrid(
+            torch.arange(self.map_H, device=device),
+            torch.arange(self.map_W, device=device),
+            indexing="ij",
+        )
+        x = (xs.float() - self.map_W / 2.0) * self.resolution
+        y = (self.map_H / 2.0 - ys.float()) * self.resolution
+        angle = torch.atan2(y, x)
+        fov_mask = torch.abs(angle) < (fov_deg * torch.pi / 180.0 / 2.0)
+        fov_masks = fov_mask.unsqueeze(0).expand(N, -1, -1)
+        if self.prev_height_map is None:
+            persistent_height_maps = height_maps.clone()
+            self.prev_robot_pos = robot_pos.clone()
+        else:
+            persistent_height_maps = torch.zeros_like(height_maps)
+            for env_id in range(N):
+                if not self.prev_valid[env_id]:
+                    persistent_height_maps[env_id] = height_maps[env_id].clone()
+                    self.prev_robot_pos[env_id] = robot_pos[env_id]
+                    self.prev_valid[env_id] = True
+                    continue
+                dx = robot_pos[env_id, 0] - self.prev_robot_pos[env_id, 0]
+                dy = robot_pos[env_id, 1] - self.prev_robot_pos[env_id, 1]
+                self.shift_accum_x[env_id] += dx
+                self.shift_accum_y[env_id] += dy
+                shift_x = torch.trunc(
+                    self.shift_accum_x[env_id] / self.resolution
+                ).long()
+                shift_y = torch.trunc(
+                    self.shift_accum_y[env_id] / self.resolution
+                ).long()
+                self.shift_accum_x[env_id] -= shift_x.float() * self.resolution
+                self.shift_accum_y[env_id] -= shift_y.float() * self.resolution
+                persistent_height_maps[env_id] = self.shift_height_map(
+                    self.prev_height_map[env_id],
+                    -shift_y.item(),
+                    +shift_x.item(),
+                )
+            rotated_fov_masks = self.rotate_to_robot_frame(
+                fov_masks.float(),
+                -robot_yaw,
+            ).bool()
+            persistent_height_maps = torch.where(
+                rotated_fov_masks,
+                height_maps,
+                persistent_height_maps,
+            )
+            self.prev_robot_pos = robot_pos.clone()
+        self.prev_height_map = persistent_height_maps.clone()
+        height_maps = persistent_height_maps
+        height_maps = self.rotate_to_robot_frame(
+            height_maps,
+            robot_yaw - torch.pi / 2,
+        )
+        # if self.gui_enabled:
+        #     self.update_gui(height_maps, robot_pos)
+        height_maps = self.normalize_heightmap(
+            height_maps, 0, camera_height
+        )
+        #uncycle_humanoidではgui表示で重くて歩行失敗するので間引く
+        # if self.gui_enabled and self.gui_update_counter % 50 == 0:
+        #     self.update_gui(height_maps, robot_pos)
+        self.update_gui(height_maps, robot_pos)
+        self.gui_update_counter += 1
+
+        return height_maps
+
+    # ================================================================
+    # Generateカメラで
+    # ================================================================
+    def generate_from_depth(self, depth, camera, robot_pos, robot_yaw, camera_height, semantic=None, pushable_color=None):
+        N = depth.shape[0]
+        device = depth.device
+        depth = depth.squeeze(-1)
+        scale = 2
+        depth = depth[:, ::scale, ::scale]
+        if semantic is not None:
+            semantic = semantic.squeeze(-1)
+            semantic = semantic[:, ::scale, ::scale]
+        camera_positions, camera_quats_gl = camera._view.get_world_poses()
+        camera_quats_ros = convert_camera_frame_orientation_convention(
+            camera_quats_gl,
+            origin="opengl",
+            target="ros",
+        )
+        H, W = depth.shape[1], depth.shape[2]
+        height_maps = []
+        for env_id in range(N):
+            d = depth[env_id]
+            cam_pos = camera_positions[env_id]
+            cam_quat = camera_quats_ros[env_id]
+            fx = camera.data.intrinsic_matrices[env_id][0, 0] / scale
+            fy = camera.data.intrinsic_matrices[env_id][1, 1] / scale
+            cx = camera.data.intrinsic_matrices[env_id][0, 2] / scale
+            cy = camera.data.intrinsic_matrices[env_id][1, 2] / scale
+            u, v = torch.meshgrid(
+                torch.arange(W, device=device),
+                torch.arange(H, device=device),
+                indexing="xy",
+            )
+            valid = torch.isfinite(d) & (d > 0.0) & (d < 10.0)
+            if semantic is not None and pushable_color is not None:
+                valid &= ~(semantic[env_id] == torch.tensor(
+                    pushable_color, device=device, dtype=semantic.dtype
+                )).all(dim=-1)
             z = torch.where(valid, d, torch.zeros_like(d))
             x = (u - cx) * z / fx
             y = (v - cy) * z / fy

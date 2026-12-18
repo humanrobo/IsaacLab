@@ -34,7 +34,7 @@ class HumanoidAmpEnv(DirectRLEnv):
 
     def __init__(self, cfg: HumanoidAmpEnvCfg, render_mode: str | None = None, **kwargs):
         # 障害物ステージ
-        self.obstacle_stage = 10
+        self.obstacle_stage = 0
         super().__init__(cfg, render_mode, **kwargs)
         #追加
         self.target_yaw = torch.zeros(self.num_envs, device=self.device)

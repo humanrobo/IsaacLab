@@ -181,21 +181,37 @@ class UnicycleEnv(DirectRLEnv):
         # ==========================================
         self.pushable_color = None
         self.yolo_model = YOLO(
-            "/home/matsuno/matsuno/yolo-seg/runs/segment/runs/segment/blue_block_seg/weights/best.pt"
+            "/home/matsuno/matsuno/yolo-seg/runs/segment/blue_block_finetune_v2/weights/best.pt"
         )
         # YOLO-seg画像表示用
         self._yolo_window = ui.Window(
             "YOLO-seg Detection",
-            width=300,
-            height=300,
+            width=700,
+            height=550,
         )
         with self._yolo_window.frame:
-            with ui.VStack():
-                self._yolo_image = ui.Image(
-                    "/tmp/yolo_semseg.png",
-                    width=256,
-                    height=256,
-                )
+            with ui.HStack(spacing=10):
+                # ------------------------------------------------
+                # 左：カメラ画像 + セグメンテーション + ラベル
+                # ------------------------------------------------
+                with ui.VStack():
+                    ui.Label("YOLO-seg Detection")
+
+                    self._yolo_image = ui.Image(
+                        "/tmp/yolo_semseg.png",
+                        width=640,
+                        height=480,
+                    )
+                # ------------------------------------------------
+                # 右：緑色マスク画像
+                # ------------------------------------------------
+                with ui.VStack():
+                    ui.Label("YOLO Mask")
+                    self._yolo_mask_image = ui.Image(
+                        "/tmp/yolo_mask.png",
+                        width=400,
+                        height=480,
+                    )
         self._yolo_image_count = 0
         # ==========================================
         # ヒートマップ作成
@@ -387,12 +403,12 @@ class UnicycleEnv(DirectRLEnv):
                     1.0,
                 )
         #semseg各クラスがID割り当てられたときに、pushableのIDを探す
-        # if self.pushable_color is None:
-        #     semantic_info = self.camera.data.info[0]["semantic_segmentation"]["idToLabels"]
-        #     self.pushable_color = next(
-        #         ast.literal_eval(k) for k, v in semantic_info.items()
-        #         if v.get("class") == "pushable"
-        #     )
+        if self.pushable_color is None:
+            semantic_info = self.camera.data.info[0]["semantic_segmentation"]["idToLabels"]
+            self.pushable_color = next(
+                ast.literal_eval(k) for k, v in semantic_info.items()
+                if v.get("class") == "pushable"
+            )
 
     def _apply_action(self):
         # ユニサイクルモデルへの速度指令（Velocities）を直接適用
@@ -484,14 +500,14 @@ class UnicycleEnv(DirectRLEnv):
         heading_cos = torch.cos(heading_error)
         #endregion
 
+        # ロボット向きに赤色玉表示
         front_offset = 0.8
         front_marker_pos = torch.stack([
             root_pos_w[:, 0] + front_offset * torch.cos(robot_yaw),
             root_pos_w[:, 1] + front_offset * torch.sin(robot_yaw),
             root_pos_w[:, 2] + 0.2 * torch.ones(self.num_envs, device=self.device),
         ], dim=-1)
-
-        self.front_marker.visualize(front_marker_pos, marker_quat)
+        # self.front_marker.visualize(front_marker_pos, marker_quat)
 
         # ゴールまでのローカル相対座標（キューブ基準のX, Y）
         q_yaw_inv = quat_conjugate(yaw_quat(root_rot_w))
@@ -504,7 +520,7 @@ class UnicycleEnv(DirectRLEnv):
         local_lin_vel = quat_apply_inverse(yaw_quat(root_rot_w), root_lin_vel_w)
         local_ang_vel = quat_apply_inverse(yaw_quat(root_rot_w), root_ang_vel_w)
         #ヒートマップ作成
-        # 内部データ参照版
+        # # 内部データ参照版
         # semantic = self.camera.data.output["semantic_segmentation"]
         # depth = self.camera.data.output["distance_to_image_plane"]
         # height_map = self.heightmap_generator.generate_from_depth(
@@ -566,19 +582,67 @@ class UnicycleEnv(DirectRLEnv):
                 if class_id == 0:  # blue_block
                     yolo_mask[env_id] |= masks[i]
         # ============================================================
-        # YOLO-seg検出結果のGUI表示（env_0）
+        # YOLO-seg 画像表示
         # ============================================================
-        mask_np = yolo_mask[0].detach().cpu().numpy()
-        yolo_rgb = np.zeros((H, W, 3), dtype=np.uint8)
-        yolo_rgb[mask_np] = (0, 255, 0)
         self._yolo_image_count += 1
         if self._yolo_image_count % 5 == 0:
-            semantic_path = "/tmp/yolo_semseg.png"
-            PILImage.fromarray(yolo_rgb).save(semantic_path)
-            self._yolo_image.source_url = semantic_path
+            result = results[0]
+            # ------------------------------------------------
+            # ① カメラ画像 + セグメンテーション + ラベル
+            # ------------------------------------------------
+            annotated_bgr = result.plot(
+                labels=True,
+                conf=True,
+                boxes=True,
+                masks=True,
+            )
+            annotated_rgb = cv2.cvtColor(
+                annotated_bgr,
+                cv2.COLOR_BGR2RGB
+            )
+            PILImage.fromarray(annotated_rgb).save(
+                "/tmp/yolo_semseg.png"
+            )
+            self._yolo_image.source_url = "/tmp/yolo_semseg.png"
+            # ------------------------------------------------
+            # ② 緑色のマスク画像
+            # ------------------------------------------------
+            # mask_np = yolo_mask[0].detach().cpu().numpy()
+            # yolo_rgb = np.zeros(
+            #     (H, W, 3),
+            #     dtype=np.uint8
+            # )
+            # yolo_rgb[mask_np] = (0, 255, 0)
+            # PILImage.fromarray(yolo_rgb).save(
+            #     "/tmp/yolo_mask.png"
+            # )
+            # YOLOマスク
+            mask_np = yolo_mask[0].detach().cpu().numpy().astype(np.uint8)
+            # マスクを膨張
+            kernel = cv2.getStructuringElement(
+                cv2.MORPH_ELLIPSE, (30, 30)
+            )
+            dilated_mask = cv2.dilate(
+                mask_np, kernel, iterations=1
+            ).astype(bool)
+            # 元のRGB画像
+            mask_rgb = rgb_np[0].copy()
+            # 膨張後のマスクをマゼンタ色にする
+            mask_rgb[dilated_mask] = (255, 0, 255)
+            # 半透明で合成
+            mask_overlay = cv2.addWeighted(
+                rgb_np[0], 0.5,
+                mask_rgb, 0.5,
+                0
+            )
+            PILImage.fromarray(mask_overlay).save(
+                "/tmp/yolo_mask.png"
+            )
+            self._yolo_mask_image.source_url = "/tmp/yolo_mask.png"
+            # GUI更新
             omni.kit.app.get_app().update()
         # ⑥ 高さマップ生成
-        height_map = self.heightmap_generator.generate_from_depth(
+        height_map = self.heightmap_generator.generate_from_depth_yolo(
             depth,
             self.camera,
             root_pos_w,
@@ -1053,7 +1117,7 @@ class UnicycleEnv(DirectRLEnv):
         stopped_too_long = self.stop_count >= self.stop_threshold
         no_progress_done = self.no_progress_count >= self.no_progress_threshold
         stop_completed = no_progress_done & (torch.abs(self.actions[:, 0]) < 0.05)
-        terminated = died #| stopped_too_long | stop_completed | self.safe_stop_done
+        terminated = died | stopped_too_long | stop_completed | self.safe_stop_done
         # 終了条件無効
         # terminated = torch.zeros_like(time_out)
         # ==========================================
@@ -1264,7 +1328,7 @@ class UnicycleEnv(DirectRLEnv):
                 self.obstacle2,
                 self.obstacle_pushable3,
             ]
-            ys = [-1.4, -0.7, 0.0, 0.7, 1.4]
+            ys = [-1.4, -0.9, 0.0, 0.9, 1.4]
             for obstacle, y in zip(obstacles, ys):
                 pos = torch.zeros((num_envs, 3), device=self.device)
                 pos[:, 0] = 3.0

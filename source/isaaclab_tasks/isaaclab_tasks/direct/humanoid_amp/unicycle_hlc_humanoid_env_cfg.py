@@ -17,7 +17,7 @@ MOTIONS_DIR = os.path.join(os.path.dirname(__file__), "motions")
 @configclass
 class UnicycleHLCHumanoid28EnvCfg(HumanoidAmpEnvCfg):
     episode_length_s = 20.0
-    decimation = 2
+    decimation = 100
     action_space = 2
     observation_space = 10
     motion_file = os.path.join(

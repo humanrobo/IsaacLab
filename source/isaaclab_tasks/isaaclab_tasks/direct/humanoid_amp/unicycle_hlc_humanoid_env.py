@@ -563,77 +563,89 @@ class UnicycleHLCHumanoidEnv(HumanoidAmpEnv):
 
         # ① Depth画像取得
         depth = self.camera_humanoid.data.output["distance_to_image_plane"]
-        # ② RGB画像取得・YOLO入力画像の保存
-        rgb = self.camera_humanoid.data.output["rgb"]
-        rgb_np = rgb[..., :3].cpu().numpy().astype(np.uint8)
-        # RGB → BGR
-        rgb_bgr = [
-            cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
-            for img in rgb_np
-        ]
-        # 30回に1回、YOLO入力画像を保存
-        if not hasattr(self, "_yolo_debug_count"):
-            self._yolo_debug_count = 0
-        if self._yolo_debug_count % 30 == 0:
-            save_path = "/tmp/yolo_input.png"
-            Image.fromarray(rgb_np[0]).save(save_path)
-            print(
-                f"[YOLO DEBUG] 入力画像を保存: {save_path}, "
-                f"shape={rgb_np[0].shape}, "
-                f"min={rgb_np[0].min()}, "
-                f"max={rgb_np[0].max()}"
-            )
-        self._yolo_debug_count += 1
-        # ③ YOLO-seg推論
-        results = self.yolo_model.predict(
-            source=rgb_bgr,
-            device=0,
-            imgsz=640,
-            conf=0.10,  # まずは検出しやすくする
-            verbose=False,
-        )
-        # ④ YOLOマスク生成
-        N = depth.shape[0]
-        H, W = depth.shape[1:3]
-        yolo_mask = torch.zeros(
-            (N, H, W),
-            dtype=torch.bool,
-            device=depth.device,
-        )
-        for env_id, result in enumerate(results):
-            if result.masks is None:
-                continue
-            masks = result.masks.data.to(depth.device)
-            masks = F.interpolate(
-                masks.unsqueeze(1).float(),
-                size=(H, W),
-                mode="nearest",
-            ).squeeze(1) > 0.5
-            class_ids = result.boxes.cls.int().tolist()
-            for i, class_id in enumerate(class_ids):
-                if class_id == 0:  # blue_block
-                    yolo_mask[env_id] |= masks[i]
-        # ============================================================
-        # YOLO-seg画像生成・GUI表示
-        # ============================================================
-        mask_np = yolo_mask[0].cpu().numpy()
-        yolo_rgb = np.zeros((H, W, 3), dtype=np.uint8)
-        yolo_rgb[mask_np] = (0, 255, 0)
-        if self.log_step % 5 == 0:
-            semantic_path = "/tmp/yolo_semseg.png"
-            Image.fromarray(yolo_rgb).save(semantic_path)
-            self._yolo_image.source_url = semantic_path
-            omni.kit.app.get_app().update()
-        # omni.kit.app.get_app().update()
-        # ⑤ 高さマップ生成
+        # 内部データ参照ver
+        semantic = self.camera_humanoid.data.output["semantic_segmentation"]
         height_map = self._heightmap_generator_humanoid.generate_from_depth(
             depth,
             self.camera_humanoid,
             humanoid_pos_w,
             humanoid_yaw,
-            1.4,
-            yolo_mask,
+            1.4,  # カメラのワールドZ座標
+            semantic,
+            self.pushable_color,
         )
+        # # yolover
+        # # ② RGB画像取得・YOLO入力画像の保存
+        # rgb = self.camera_humanoid.data.output["rgb"]
+        # rgb_np = rgb[..., :3].cpu().numpy().astype(np.uint8)
+        # # RGB → BGR
+        # rgb_bgr = [
+        #     cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+        #     for img in rgb_np
+        # ]
+        # # 30回に1回、YOLO入力画像を保存
+        # if not hasattr(self, "_yolo_debug_count"):
+        #     self._yolo_debug_count = 0
+        # if self._yolo_debug_count % 30 == 0:
+        #     save_path = "/tmp/yolo_input.png"
+        #     Image.fromarray(rgb_np[0]).save(save_path)
+        #     print(
+        #         f"[YOLO DEBUG] 入力画像を保存: {save_path}, "
+        #         f"shape={rgb_np[0].shape}, "
+        #         f"min={rgb_np[0].min()}, "
+        #         f"max={rgb_np[0].max()}"
+        #     )
+        # self._yolo_debug_count += 1
+        # # ③ YOLO-seg推論
+        # results = self.yolo_model.predict(
+        #     source=rgb_bgr,
+        #     device=0,
+        #     imgsz=640,
+        #     conf=0.10,  # まずは検出しやすくする
+        #     verbose=False,
+        # )
+        # # ④ YOLOマスク生成
+        # N = depth.shape[0]
+        # H, W = depth.shape[1:3]
+        # yolo_mask = torch.zeros(
+        #     (N, H, W),
+        #     dtype=torch.bool,
+        #     device=depth.device,
+        # )
+        # for env_id, result in enumerate(results):
+        #     if result.masks is None:
+        #         continue
+        #     masks = result.masks.data.to(depth.device)
+        #     masks = F.interpolate(
+        #         masks.unsqueeze(1).float(),
+        #         size=(H, W),
+        #         mode="nearest",
+        #     ).squeeze(1) > 0.5
+        #     class_ids = result.boxes.cls.int().tolist()
+        #     for i, class_id in enumerate(class_ids):
+        #         if class_id == 0:  # blue_block
+        #             yolo_mask[env_id] |= masks[i]
+        # # ============================================================
+        # # YOLO-seg画像生成・GUI表示
+        # # ============================================================
+        # mask_np = yolo_mask[0].cpu().numpy()
+        # yolo_rgb = np.zeros((H, W, 3), dtype=np.uint8)
+        # yolo_rgb[mask_np] = (0, 255, 0)
+        # if self.log_step % 5 == 0:
+        #     semantic_path = "/tmp/yolo_semseg.png"
+        #     Image.fromarray(yolo_rgb).save(semantic_path)
+        #     self._yolo_image.source_url = semantic_path
+        #     omni.kit.app.get_app().update()
+        # # omni.kit.app.get_app().update()
+        # # ⑤ 高さマップ生成
+        # height_map = self._heightmap_generator_humanoid.generate_from_depth_yolo(
+        #     depth,
+        #     self.camera_humanoid,
+        #     humanoid_pos_w,
+        #     humanoid_yaw,
+        #     1.4,
+        #     yolo_mask,
+        # )
 
         self.humanoid_heightmap = height_map
 

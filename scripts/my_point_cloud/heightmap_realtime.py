@@ -429,8 +429,8 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
 
     # camera_positions = torch.tensor([[2.5, 2.5, 2.5]], device=sim.device)
     # camera_targets = torch.tensor([[0.0, 0.0, 0.0]], device=sim.device)
-    camera_positions = torch.tensor([[2.5, 0.0, 1.0]], device=sim.device)
-    camera_targets = torch.tensor([[0.0, 0.0, 1.0]], device=sim.device)
+    camera_positions = torch.tensor([[1.5, 0.0, 0.5]], device=sim.device)
+    camera_targets = torch.tensor([[0.0, 0.0, 0.5]], device=sim.device)
     camera.set_world_poses_from_view(camera_positions, camera_targets)
 
     camera_index = 0
@@ -807,28 +807,28 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
         torch.cuda.synchronize()
         t_total1 = time.perf_counter()
 
-        print(
-            f"Frame {count} | "
-            f"camera update: {(t1-t0)*1000:.3f} ms | "
-            f"depth get: {(t2-t1)*1000:.3f} ms | "
-            f"pose/quat: {(t3-t2)*1000:.3f} ms | "
-            f"pixel->camera: {(t4-t3)*1000:.3f} ms | "
-            f"camera->world: {(t5-t4)*1000:.3f} ms | "
-            f"valid/bounds: {(t6-t5)*1000:.3f} ms | "
-            f"semantic get: {(t7-t6)*1000:.3f} ms | "
-            f"semantic->CPU: {(t8-t7)*1000:.3f} ms | "
-            f"semantic image: {(t9-t8)*1000:.3f} ms | "
-            f"heightmap: {(t10-t9)*1000:.3f} ms | "
-            f"gaussian: {(t11-t10)*1000:.3f} ms | "
-            f"heightmap->CPU: {(t12-t11)*1000:.3f} ms | "
-            f"camera marker: {(t13-t12)*1000:.3f} ms | "
-            f"RGB->CPU: {(t14-t13)*1000:.3f} ms | "
-            f"RGB PNG: {(t15-t14)*1000:.3f} ms | "
-            f"texture: {(t16-t15)*1000:.3f} ms | "
-            f"PNG/UI: {(t17-t16)*1000:.3f} ms | "
-            f"TOTAL: {(t_total1-t_total0)*1000:.3f} ms | "
-            f"FPS: {1000.0/(t_total1-t_total0):.2f}"
-        )
+        # print(
+        #     f"Frame {count} | "
+        #     f"camera update: {(t1-t0)*1000:.3f} ms | "
+        #     f"depth get: {(t2-t1)*1000:.3f} ms | "
+        #     f"pose/quat: {(t3-t2)*1000:.3f} ms | "
+        #     f"pixel->camera: {(t4-t3)*1000:.3f} ms | "
+        #     f"camera->world: {(t5-t4)*1000:.3f} ms | "
+        #     f"valid/bounds: {(t6-t5)*1000:.3f} ms | "
+        #     f"semantic get: {(t7-t6)*1000:.3f} ms | "
+        #     f"semantic->CPU: {(t8-t7)*1000:.3f} ms | "
+        #     f"semantic image: {(t9-t8)*1000:.3f} ms | "
+        #     f"heightmap: {(t10-t9)*1000:.3f} ms | "
+        #     f"gaussian: {(t11-t10)*1000:.3f} ms | "
+        #     f"heightmap->CPU: {(t12-t11)*1000:.3f} ms | "
+        #     f"camera marker: {(t13-t12)*1000:.3f} ms | "
+        #     f"RGB->CPU: {(t14-t13)*1000:.3f} ms | "
+        #     f"RGB PNG: {(t15-t14)*1000:.3f} ms | "
+        #     f"texture: {(t16-t15)*1000:.3f} ms | "
+        #     f"PNG/UI: {(t17-t16)*1000:.3f} ms | "
+        #     f"TOTAL: {(t_total1-t_total0)*1000:.3f} ms | "
+        #     f"FPS: {1000.0/(t_total1-t_total0):.2f}"
+        # )
         #endregion
 
 def main():
@@ -837,7 +837,7 @@ def main():
     sim_cfg = sim_utils.SimulationCfg(device=args_cli.device)
     sim = sim_utils.SimulationContext(sim_cfg)
     # Set main camera
-    sim.set_camera_view([2.5, 2.5, 2.5], [0.0, 0.0, 0.0])
+    sim.set_camera_view([2.5, 2.5, 0.5], [0.0, 0.0, 0.5])
     # Design scene
     scene_entities = design_scene()
     # Play simulator

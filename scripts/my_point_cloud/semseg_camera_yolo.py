@@ -191,14 +191,14 @@ def design_scene() -> dict:
         "mass_props": sim_utils.MassPropertiesCfg(mass=5.0),
         "collision_props": sim_utils.CollisionPropertiesCfg(),
         "visual_material": sim_utils.PreviewSurfaceCfg(
-            diffuse_color=(0.5, 0.0, 0.5),
+            diffuse_color=(0.0, 0.0, 0.5),
             metallic=0.0,
         ),
         "semantic_tags": [("class", "Cube")],
     }
 
     shape_cfg = sim_utils.CuboidCfg(
-        size=(0.5, 0.4, 2.0),
+        size=(0.5, 0.4, 0.5),
         **common_properties,
     )
 
@@ -408,12 +408,24 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
     semantic_window = ui.Window("Semantic", width=600, height=600)
     with semantic_window.frame:
         semantic_widget = ui.Image()
+    # YOLO Detection window
+    yolo_window = ui.Window("YOLO Detection", width=700, height=600)
+    with yolo_window.frame:
+        with ui.VStack():
+            ui.Label("Camera + YOLO-seg + Labels")
+            yolo_image_widget = ui.Image(
+                "/tmp/yolo_detection.png",
+                width=680,
+                height=510,
+            )
 
     camera: Camera = scene_entities["camera"]
     # YOLO-segモデル
     yolo_model = YOLO(
-        "/home/matsuno/matsuno/yolo-seg/runs/segment/runs/segment/blue_block_seg/weights/best.pt"
+        "/home/matsuno/matsuno/yolo-seg/runs/segment/blue_block_finetune_v2/weights/best.pt"
     )
+    # サンプルモデル
+    # yolo_model = YOLO("yolo11n-seg.pt")
     yolo_device = 0
 
     output_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "output", "camera")
@@ -677,38 +689,41 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
         # ⑨ YOLO-segカラー画像生成
         # ============================================================
         yolo_labels_np = yolo_labels.cpu().numpy()
-
         yolo_rgb = np.zeros(
             (img_H, img_W, 3),
             dtype=np.uint8,
         )
-
         # blue_blockを緑色で表示
         yolo_rgb[yolo_labels_np == 1] = (0, 255, 0)
-
         semantic_pil = Image.fromarray(yolo_rgb)
-
         draw = ImageDraw.Draw(semantic_pil)
-
         if result.masks is not None:
             for i, class_id in enumerate(class_ids):
                 if class_id != 0:
                     continue
-
                 mask_np = masks[i].cpu().numpy()
                 ys, xs = np.where(mask_np)
-
                 if len(xs) == 0:
                     continue
-
                 cx = int(xs.mean())
                 cy = int(ys.mean())
-
                 draw.text(
                     (cx, cy),
                     "blue_block",
                     fill=(255, 255, 255),
                 )
+        # YOLO Detection画像（カメラ + マスク + ラベル）
+        annotated_bgr = result.plot(
+            labels=True,
+            conf=True,
+            boxes=True,
+            masks=True,
+        )
+
+        annotated_rgb = cv2.cvtColor(
+            annotated_bgr,
+            cv2.COLOR_BGR2RGB,
+        )
         # # ============================================================
         # # ⑩ HeightMap生成
         # # ============================================================
@@ -778,6 +793,10 @@ def run_simulator(sim: sim_utils.SimulationContext, scene_entities: dict):
         semantic_pil.save(semantic_path)
         semantic_widget.source_url = semantic_path
         texture_path = f"/tmp/heightmap_{count}.png"
+        # YOLO Detection画像
+        yolo_path = f"/tmp/yolo_detection_{count}.png"
+        Image.fromarray(annotated_rgb).save(yolo_path)
+        yolo_image_widget.source_url = yolo_path
         # with open(texture_path, "wb") as f:
         #     f.write(texture)
         image_widget.source_url = texture_path

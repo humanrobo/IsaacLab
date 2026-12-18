@@ -273,8 +273,8 @@ class UnicycleEnvCfg(DirectRLEnvCfg):
     camera = CameraCfg(
         prim_path="/World/envs/env_.*/Robot/Camera",
         update_period=0.0,
-        height=64,
-        width=64,
+        height=640,
+        width=640,
         data_types=["rgb", "distance_to_image_plane", "semantic_segmentation"],
         spawn=sim_utils.PinholeCameraCfg(
             focal_length=24.0,

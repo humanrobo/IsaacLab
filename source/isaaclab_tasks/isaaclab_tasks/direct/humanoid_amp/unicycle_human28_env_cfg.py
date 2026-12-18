@@ -16,7 +16,7 @@ MOTIONS_DIR = os.path.join(os.path.dirname(__file__), "motions")
 @configclass
 class UnicycleHumanoid28EnvCfg(HumanoidAmpEnvCfg):
     episode_length_s = 20.0
-    decimation = 2
+    decimation = 100
     motion_file = os.path.join(
         MOTIONS_DIR,
         "humanoid_walk.npz"
